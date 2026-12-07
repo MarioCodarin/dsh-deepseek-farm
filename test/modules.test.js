@@ -191,6 +191,13 @@ test('apply reads the profile name from profileContext, and falls back safely', 
   assert.equal(bare.tools.size, 14)
 })
 
+test('the standalone bundle mounts every exported module, including review', () => {
+  const patch = readFileSync(join(packageDir, '..', 'cordis.patch.yml'), 'utf8')
+  for (const key of Object.keys(moduleNames)) {
+    assert.match(patch, new RegExp(`dsh-deepseek-farm/${key}\\b`), key)
+  }
+})
+
 test('package exports expose each module to the DSH loader', () => {
   const manifest = JSON.parse(readFileSync(join(packageDir, '..', 'package.json'), 'utf8'))
   assert.equal(manifest.exports['.'], './index.js')

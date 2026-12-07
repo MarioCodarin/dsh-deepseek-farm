@@ -65,10 +65,6 @@ function taskTool() {
       failure_class: { type: 'string', description: 'Failure taxonomy value' },
       output: { type: 'string', description: 'JSON object string returned by a completed task' },
       reviewer: { type: 'string', description: 'Assigned reviewer, default evidence-auditor' },
-      review_required: {
-        type: 'boolean',
-        description: 'Require an independent pass review before completion (default true)',
-      },
       review_id: { type: 'string', description: 'Passed review id required to complete the task' },
       evidence_class: {
         type: 'string',
@@ -105,7 +101,6 @@ function taskTool() {
         if (args.idempotency_key) argv.push('--idempotency-key', args.idempotency_key)
         if (args.allow_repeated_capability) argv.push('--allow-repeated-capability')
         if (args.reviewer) argv.push('--reviewer', args.reviewer)
-        if (args.review_required === false) argv.push('--no-review')
         return runFarm(argv, exec.signal)
       }
       if (action === 'list') {

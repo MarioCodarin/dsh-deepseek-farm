@@ -27,6 +27,7 @@
     "index.js",
     "lib",
     "modules",
+    "skills",
     "cordis.patch.yml",
     "README.md",
     "LICENSE"

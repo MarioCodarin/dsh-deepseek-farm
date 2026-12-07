@@ -61,13 +61,22 @@ test('review tool freezes a candidate, requires another session and opens the go
       action: 'request',
       task_id: task.id,
       actor: 'protocol-spec',
-      worker_session: 'session-worker',
+      worker_session: 'ignored-label',
       output: JSON.stringify({ endpoint: '/v1/me' }),
       evidence_class: 'unknown',
     },
-    { signal },
+    {
+      signal,
+      agent: {
+        id: 'session-worker',
+        session: { header: { agentPreset: 'protocol-spec' } },
+        options: { model: 'deepseek-v4.1-flash-abliterated' },
+      },
+    },
   )
   assert.equal(pending.verdict, 'pending')
+  assert.equal(pending.worker_session, 'session-worker')
+  assert.equal(pending.worker_agent, 'protocol-spec')
 
   await assert.rejects(
     review.execute(
@@ -77,22 +86,54 @@ test('review tool freezes a candidate, requires another session and opens the go
         reviewer_session: 'session-worker',
         verdict: 'pass',
       },
-      { signal },
+      {
+        signal,
+        agent: {
+          id: 'session-worker',
+          session: { header: { agentPreset: 'protocol-spec' } },
+          options: { model: 'deepseek-v4.1-flash-abliterated' },
+        },
+      },
     ),
     /must differ/,
+  )
+
+  await assert.rejects(
+    review.execute(
+      { action: 'decide', review_id: pending.id, verdict: 'pass' },
+      {
+        signal,
+        agent: {
+          id: 'session-lead',
+          session: { header: { agentPreset: 'lead' } },
+          options: { model: 'deepseek-v4.1-flash-abliterated' },
+        },
+      },
+    ),
+    /does not match assigned reviewer/,
   )
 
   const passed = await review.execute(
     {
       action: 'decide',
       review_id: pending.id,
-      reviewer_session: 'session-auditor',
+      reviewer_session: 'ignored-auditor-label',
       verdict: 'pass',
       notes: 'fresh evidence audit',
     },
-    { signal },
+    {
+      signal,
+      agent: {
+        id: 'session-auditor',
+        session: { header: { agentPreset: 'evidence-auditor' } },
+        options: { model: 'kimi-k3.1-pro-abliterated' },
+      },
+    },
   )
   assert.equal(passed.verdict, 'pass')
+  assert.equal(passed.reviewer_session, 'session-auditor')
+  assert.equal(passed.reviewer_agent, 'evidence-auditor')
+  assert.equal(passed.reviewer_model, 'kimi-k3.1-pro-abliterated')
 
   const completed = await farmTask.execute(
     {

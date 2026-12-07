@@ -45,9 +45,12 @@ function reviewTool() {
     },
     output: objectOutput,
     async execute(args, exec) {
+      const sessionId = exec.agent?.id || args.worker_session || args.reviewer_session
+      const agentPreset = exec.agent?.session?.header?.agentPreset || 'lead'
+      const agentModel = exec.agent?.options?.model || ''
       if (args.action === 'request') {
-        if (!args.task_id || !args.actor || !args.worker_session) {
-          throw new Error('request requires task_id, actor and worker_session')
+        if (!args.task_id || !args.actor || !sessionId) {
+          throw new Error('request requires task_id, actor and a live agent session')
         }
         const argv = [
           'review',
@@ -56,7 +59,9 @@ function reviewTool() {
           '--actor',
           args.actor,
           '--worker-session',
-          args.worker_session,
+          sessionId,
+          '--worker-agent',
+          agentPreset,
           '--output',
           args.output || '{}',
           '--evidence-class',
@@ -69,15 +74,19 @@ function reviewTool() {
         return runFarm(argv, exec.signal)
       }
       if (args.action === 'decide') {
-        if (!args.review_id || !args.reviewer_session || !args.verdict) {
-          throw new Error('decide requires review_id, reviewer_session and verdict')
+        if (!args.review_id || !sessionId || !args.verdict) {
+          throw new Error('decide requires review_id, a live agent session and verdict')
         }
         const argv = [
           'review',
           'decide',
           args.review_id,
           '--reviewer-session',
-          args.reviewer_session,
+          sessionId,
+          '--reviewer-agent',
+          agentPreset,
+          '--reviewer-model',
+          agentModel,
           '--verdict',
           args.verdict,
         ]
