@@ -1,0 +1,127 @@
+/**
+ * Review module: a fresh, named reviewer decides a frozen candidate before completion.
+ *
+ * The durable review record lives in the farm store. This module exposes it to agents and
+ * closes the goal-mode escape hatch: an agent cannot call update_goal(complete) while the
+ * farm board has an unreviewed or failed task.
+ */
+
+import { defineTool } from '@deepseek-ai/dsh-tools'
+
+import { objectOutput, runFarm } from '../lib/bridge.js'
+import { registerFragment } from '../lib/mesh-prompt.js'
+
+export const name = 'deepseek-farm/review'
+export const inject = ['tools', 'systemPrompt']
+
+function reviewTool() {
+  return defineTool({
+    name: 'farm_review',
+    description:
+      'Request, decide, list or gate independent reviews. The worker freezes its candidate with ' +
+      'action=request; a different agent session decides pass/fail with action=decide; task ' +
+      'completion must cite the passed review id. action=gate checks that a goal has no unreviewed work.',
+    parameters: {
+      action: {
+        type: 'string',
+        required: true,
+        description: 'request | decide | list | gate',
+      },
+      task_id: { type: 'string', description: 'Task under review for request, or filter for list' },
+      review_id: { type: 'string', description: 'Review id for decide' },
+      actor: { type: 'string', description: 'Worker requesting the review' },
+      worker_session: { type: 'string', description: 'Worker session id; must differ from reviewer' },
+      reviewer_session: { type: 'string', description: 'Fresh reviewer session id' },
+      output: { type: 'string', description: 'Candidate output JSON object string' },
+      evidence_class: { type: 'string', description: 'confirmed | observed | inferred | unknown' },
+      evidence_id: {
+        type: 'array',
+        items: { type: 'string' },
+        description: 'Evidence ids included in the reviewed candidate',
+      },
+      verdict: { type: 'string', description: 'pass | fail; or verdict filter for list' },
+      notes: { type: 'string', description: 'Review notes or failure detail' },
+      goal_id: { type: 'string', description: 'Goal id for gate; defaults to the active goal' },
+    },
+    output: objectOutput,
+    async execute(args, exec) {
+      if (args.action === 'request') {
+        if (!args.task_id || !args.actor || !args.worker_session) {
+          throw new Error('request requires task_id, actor and worker_session')
+        }
+        const argv = [
+          'review',
+          'request',
+          args.task_id,
+          '--actor',
+          args.actor,
+          '--worker-session',
+          args.worker_session,
+          '--output',
+          args.output || '{}',
+          '--evidence-class',
+          args.evidence_class || 'observed',
+        ]
+        for (const evidenceId of args.evidence_id || []) {
+          argv.push('--evidence-id', evidenceId)
+        }
+        if (args.notes) argv.push('--notes', args.notes)
+        return runFarm(argv, exec.signal)
+      }
+      if (args.action === 'decide') {
+        if (!args.review_id || !args.reviewer_session || !args.verdict) {
+          throw new Error('decide requires review_id, reviewer_session and verdict')
+        }
+        const argv = [
+          'review',
+          'decide',
+          args.review_id,
+          '--reviewer-session',
+          args.reviewer_session,
+          '--verdict',
+          args.verdict,
+        ]
+        if (args.notes) argv.push('--notes', args.notes)
+        return runFarm(argv, exec.signal)
+      }
+      if (args.action === 'list') {
+        const argv = ['review', 'list']
+        if (args.task_id) argv.push('--task-id', args.task_id)
+        if (args.verdict) argv.push('--verdict', args.verdict)
+        return { items: await runFarm(argv, exec.signal) }
+      }
+      if (args.action === 'gate') {
+        const argv = ['review', 'gate']
+        if (args.goal_id) argv.push('--goal-id', args.goal_id)
+        return runFarm(argv, exec.signal)
+      }
+      throw new Error(`unknown farm_review action: ${args.action}`)
+    },
+  })
+}
+
+export function apply(ctx, config = {}) {
+  registerFragment(ctx, 'review', config)
+  ctx.tools.register(reviewTool())
+
+  // update_goal is built in and cannot consult farm_review. Treat goal completion as the
+  // terminal claim it is: block it until the reviewed board says the goal is finished.
+  ctx.on?.('tools/pre-execute', async (exec, next) => {
+    if (exec.name !== 'update_goal') return next()
+    const args = exec.arguments
+    if (!args || args.action !== 'complete') return next()
+    try {
+      const gate = await runFarm(['review', 'gate'], exec.signal)
+      if (gate.allowed) return next()
+      return {
+        kind: 'deny',
+        reason: `Farm review gate rejected goal completion: ${gate.problems.join('; ')}`,
+      }
+    } catch (error) {
+      return {
+        kind: 'deny',
+        reason: `Farm review gate could not run: ${error.message || error}`,
+      }
+    }
+  })
+}

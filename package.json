@@ -1,0 +1,50 @@
+{
+  "name": "dsh-deepseek-farm",
+  "version": "0.2.0",
+  "description": "Modular autonomous task, evidence, quality and mentoring tools for the DeepSeek Farm mesh",
+  "type": "module",
+  "main": "index.js",
+  "private": true,
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/MarioCodarin/dsh-deepseek-farm.git"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.js"
+  },
+  "exports": {
+    ".": "./index.js",
+    "./core": "./modules/core.js",
+    "./mesh": "./modules/mesh.js",
+    "./models": "./modules/models.js",
+    "./quality": "./modules/quality.js",
+    "./improve": "./modules/improve.js",
+    "./approval": "./modules/approval.js",
+    "./mentor": "./modules/mentor.js",
+    "./review": "./modules/review.js"
+  },
+  "files": [
+    "index.js",
+    "lib",
+    "modules",
+    "cordis.patch.yml",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "dsh": ">=0.2.0 <0.3.0"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "peerDependencies": {
+    "@deepseek-ai/cordis": "~4.1.0",
+    "@deepseek-ai/dsh-tools": "0.2.2-rc.5"
+  },
+  "devDependencies": {
+    "@deepseek-ai/cordis": "4.1.0",
+    "@deepseek-ai/dsh-tools": "0.2.2-rc.5"
+  }
+}
