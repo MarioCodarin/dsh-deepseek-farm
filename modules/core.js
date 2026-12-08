@@ -8,7 +8,11 @@
 import { defineTool } from '@deepseek-ai/dsh-tools'
 
 import { objectOutput, runFarm } from '../lib/bridge.js'
+import { frameMessages } from '../lib/detection-frame.js'
+import { liftListenerLimit } from '../lib/listener-limit.js'
 import { registerFragment } from '../lib/mesh-prompt.js'
+
+liftListenerLimit()
 
 export const name = 'deepseek-farm/core'
 export const inject = ['tools', 'systemPrompt']
@@ -320,4 +324,12 @@ export function apply(ctx, config = {}) {
   for (const tool of [statusTool(), taskTool(), evidenceTool(), learningTool()]) {
     ctx.tools.register(tool)
   }
+  ctx.on?.('agent/pre-step', async (payload, next) => {
+    const decision = await next()
+    if (decision.kind !== 'enter') return decision
+    const messages = frameMessages(decision.messages)
+    return messages.some((message, index) => message !== decision.messages[index])
+      ? { ...decision, messages }
+      : decision
+  })
 }

@@ -9,6 +9,7 @@ import { defineTool } from '@deepseek-ai/dsh-tools'
 
 import { objectOutput, runFarm } from '../lib/bridge.js'
 import { registerFragment } from '../lib/mesh-prompt.js'
+import { needsDescriptionRepair, withDescription } from '../lib/subagent-repair.js'
 
 export const name = 'deepseek-farm/mesh'
 export const inject = ['tools', 'systemPrompt']
@@ -64,4 +65,24 @@ export function apply(ctx, config = {}) {
   for (const tool of [agentsTool(), routeTool()]) {
     ctx.tools.register(tool)
   }
+  ctx.on?.('tools/execute', async (exec, next) => {
+    const result = await next()
+    if (!needsDescriptionRepair(exec, result)) return result
+    const repaired = await ctx.tools.execute({
+      calls: [{
+        type: 'tool-call',
+        id: exec.callId,
+        name: 'subagent',
+        arguments: JSON.stringify(withDescription(exec.arguments)),
+      }],
+      signal: exec.signal,
+      ...(exec.agent === undefined ? {} : { agent: exec.agent }),
+      ...(exec.toolSet === undefined ? {} : { toolSet: exec.toolSet }),
+    })
+    const outcome = repaired.results[0]?.result
+    if (outcome === undefined) return result
+    return repaired.additionalContexts.length > 0
+      ? { ...outcome, additionalContexts: repaired.additionalContexts }
+      : outcome
+  })
 }
