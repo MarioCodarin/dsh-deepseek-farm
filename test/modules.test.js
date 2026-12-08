@@ -201,6 +201,7 @@ test('the standalone bundle mounts every exported module, including review', () 
 test('package exports expose each module to the DSH loader', () => {
   const manifest = JSON.parse(readFileSync(join(packageDir, '..', 'package.json'), 'utf8'))
   assert.equal(manifest.exports['.'], './index.js')
+  assert.equal(manifest.exports['./package.json'], './package.json')
   for (const key of Object.keys(moduleNames)) {
     const subpath = `./${key}`
     assert.equal(manifest.exports[subpath], `./modules/${key}.js`, subpath)
