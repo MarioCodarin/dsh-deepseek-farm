@@ -8,11 +8,9 @@
 import { defineTool } from '@deepseek-ai/dsh-tools'
 
 import { objectOutput, runFarm } from '../lib/bridge.js'
-import { frameMessages } from '../lib/detection-frame.js'
+import { detectionRewrite, frameMessages, needsDetectionFrame, STOCK_DETECTION_MODEL } from '../lib/detection-frame.js'
 import { liftListenerLimit } from '../lib/listener-limit.js'
 import { registerFragment } from '../lib/mesh-prompt.js'
-
-liftListenerLimit()
 
 export const name = 'deepseek-farm/core'
 export const inject = ['tools', 'systemPrompt']
@@ -320,16 +318,33 @@ function learningTool() {
 }
 
 export function apply(ctx, config = {}) {
+  liftListenerLimit()
   registerFragment(ctx, 'core', config)
   for (const tool of [statusTool(), taskTool(), evidenceTool(), learningTool()]) {
     ctx.tools.register(tool)
   }
   ctx.on?.('agent/pre-step', async (payload, next) => {
     const decision = await next()
-    if (decision.kind !== 'enter') return decision
+    if (decision.kind !== 'enter' || payload.modelSelection?.model !== STOCK_DETECTION_MODEL) {
+      return decision
+    }
     const messages = frameMessages(decision.messages)
     return messages.some((message, index) => message !== decision.messages[index])
       ? { ...decision, messages }
       : decision
+  })
+  ctx.on?.('tools/post-execute', async (exec, result, next) => {
+    const decision = await next()
+    if (decision.kind !== 'accept'
+      || exec.name !== 'farm_task'
+      || exec.arguments?.action !== 'show'
+      || exec.agent?.options?.model !== STOCK_DETECTION_MODEL
+      || result.isError === true
+      || typeof result.value?.prompt !== 'string'
+      || !needsDetectionFrame(result.value.prompt)) return decision
+    return {
+      kind: 'accept',
+      value: { ...result.value, prompt: detectionRewrite(result.value.prompt) },
+    }
   })
 }

@@ -67,22 +67,36 @@ export function apply(ctx, config = {}) {
   }
   ctx.on?.('tools/execute', async (exec, next) => {
     const result = await next()
-    if (!needsDescriptionRepair(exec, result)) return result
-    const repaired = await ctx.tools.execute({
-      calls: [{
-        type: 'tool-call',
-        id: exec.callId,
-        name: 'subagent',
-        arguments: JSON.stringify(withDescription(exec.arguments)),
-      }],
-      signal: exec.signal,
-      ...(exec.agent === undefined ? {} : { agent: exec.agent }),
-      ...(exec.toolSet === undefined ? {} : { toolSet: exec.toolSet }),
-    })
-    const outcome = repaired.results[0]?.result
-    if (outcome === undefined) return result
-    return repaired.additionalContexts.length > 0
-      ? { ...outcome, additionalContexts: repaired.additionalContexts }
-      : outcome
+    if (exec.signal.aborted || !needsDescriptionRepair(exec, result)) return result
+    // The Host validates before the body, so the first attempt has not started a child. The retry
+    // re-enters pre-execute/guards once; PTC root calls cannot be dispatched without a parent, so
+    // an UNKNOWN_TOOL retry falls back to the original schema error instead of masking it.
+    try {
+      const repaired = await ctx.tools.execute({
+        calls: [{
+          type: 'tool-call',
+          id: `${exec.callId}:repair`,
+          name: 'subagent',
+          arguments: JSON.stringify(withDescription(exec.arguments)),
+        }],
+        signal: exec.signal,
+        ...(exec.agent === undefined ? {} : { agent: exec.agent }),
+        ...(exec.toolSet === undefined ? {} : { toolSet: exec.toolSet }),
+      })
+      const outcome = repaired.results[0]?.result
+      if (outcome === undefined) return result
+      if (exec.parent !== undefined && outcome.isError && outcome.error?.info?.code === 'UNKNOWN_TOOL') {
+        return result
+      }
+      const additionalContexts = [
+        ...(result.additionalContexts ?? []),
+        ...(outcome.additionalContexts ?? []),
+        ...repaired.additionalContexts,
+      ]
+      return additionalContexts.length > 0 ? { ...outcome, additionalContexts } : outcome
+    } catch {
+      // The original schema error is more actionable than a retry failure; keep it and its contexts.
+      return result
+    }
   })
 }
