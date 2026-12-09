@@ -15,6 +15,36 @@ import { registerFragment } from '../lib/mesh-prompt.js'
 export const name = 'deepseek-farm/core'
 export const inject = ['tools', 'systemPrompt']
 
+const POLICY_EVENT = 'subagent/model-selection-policy'
+const POLICY_PROVIDER = 'refuseless'
+/** Sessions whose policy has been checked; a resumed Session is a new object and is checked once. */
+const policySessions = new WeakSet()
+
+/**
+ * Record the farm route policy on a Session that predates the Host setting row, or on a resumed
+ * Session the Host skips. The Host owns new Sessions; this only fills the gap before delegation.
+ */
+async function ensureSubagentPolicy(ctx, agent) {
+  const session = agent?.session
+  if (session === undefined || policySessions.has(session)) return
+  if (session.snapshotEvents().some(event => event.type === POLICY_EVENT)) {
+    policySessions.add(session)
+    return
+  }
+  const llm = ctx.get?.('llm')
+  if (llm === undefined) return
+  try {
+    const models = await llm.listModels(POLICY_PROVIDER)
+    if (models.length === 0) return
+    session.append(POLICY_EVENT, {
+      allowedModels: models.map(model => ({ provider: POLICY_PROVIDER, model: model.id })),
+    })
+    policySessions.add(session)
+  } catch {
+    // The Host policy is the primary path; a backfill failure must not block the turn.
+  }
+}
+
 function statusTool() {
   return defineTool({
     name: 'farm_status',
@@ -324,6 +354,7 @@ export function apply(ctx, config = {}) {
     ctx.tools.register(tool)
   }
   ctx.on?.('agent/pre-step', async (payload, next) => {
+    await ensureSubagentPolicy(ctx, payload.agent)
     const decision = await next()
     if (decision.kind !== 'enter' || payload.modelSelection?.model !== STOCK_DETECTION_MODEL) {
       return decision
