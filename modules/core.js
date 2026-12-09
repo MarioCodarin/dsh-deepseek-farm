@@ -87,6 +87,8 @@ const IMMEDIATE_FALLBACK_CODES = new Set([
   'INVALID_CREDENTIAL',
 ])
 const fallbackStates = new WeakMap()
+/** The live Selection object the loop reuses for this step's retries. */
+const stepSelections = new WeakMap()
 
 /** The Selection an Agent is currently on, falling back to its creation options. */
 function routeOf(agent) {
@@ -504,6 +506,9 @@ export function apply(ctx, config = {}) {
     ctx.tools.register(tool)
   }
   ctx.on?.('agent/pre-step', async (payload, next) => {
+    if (payload.agent !== undefined && payload.modelSelection !== undefined) {
+      stepSelections.set(payload.agent, payload.modelSelection)
+    }
     try {
       await bindProject(payload.agent, payload.signal)
     } catch {
@@ -561,6 +566,14 @@ export function apply(ctx, config = {}) {
     }
     try {
       if (typeof agent.model?.select !== 'function') return downstream
+      // The loop freezes this step's Selection before the request, so the retry needs
+      // the live object updated too; model.select() alone applies to the next step.
+      const stepSelection = stepSelections.get(agent)
+      if (stepSelection !== undefined && typeof stepSelection === 'object') {
+        stepSelection.provider = FALLBACK_PROVIDER
+        stepSelection.model = FALLBACK_MODEL
+        if (to.reasoningEffort !== undefined) stepSelection.reasoningEffort = to.reasoningEffort
+      }
       agent.model.select(to)
     } catch {
       return downstream

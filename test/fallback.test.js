@@ -66,7 +66,10 @@ test('a retryable Refuseless failure switches to NeuralWatt after one local retr
   try {
     const { handlers } = fakeCtx()
     const handler = handlers.get('agent/request-error')
+    const preStep = handlers.get('agent/pre-step')
     const agent = fakeAgent()
+    const stepSelection = { provider: 'refuseless', model: 'deepseek-v4.1-flash-fast', reasoningEffort: 'high' }
+    await preStep({ agent, modelSelection: stepSelection, signal: new AbortController().signal }, enter)
     const failure = { code: 'RATE_LIMIT' }
     const retry = async () => ({ kind: 'retry' })
 
@@ -77,6 +80,11 @@ test('a retryable Refuseless failure switches to NeuralWatt after one local retr
     const second = await handler({ agent, provider: 'refuseless', failure, turn: 1, step: 1, signal: new AbortController().signal }, retry)
     assert.deepEqual(second, { kind: 'retry' })
     assert.deepEqual(agent.selections, [{ provider: 'neuralwatt', model: 'deepseek-v4.1-flash' }])
+    assert.deepEqual(stepSelection, {
+      provider: 'neuralwatt',
+      model: 'deepseek-v4.1-flash',
+      reasoningEffort: 'high',
+    })
     assert.equal(agent.session.appended.at(-1).type, 'plugin:farm/fallback')
     assert.equal(agent.session.appended.at(-1).data.action, 'switch')
     assert.equal(agent.session.appended.at(-1).data.reason, 'RATE_LIMIT')
