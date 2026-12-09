@@ -10,8 +10,8 @@ Each module is independently mountable as `dsh-deepseek-farm/<module>`:
 
 | Module | Surface |
 |---|---|
-| `core` | `farm_status`, `farm_task`, `farm_evidence`, `farm_learning` |
-| `mesh` | `farm_agents`, `farm_route` |
+| `core` | `farm_status`, `farm_task`, `farm_evidence`, `farm_learning`; per-Session project scope |
+| `mesh` | `farm_agents`, `farm_route`, `farm_delegate`; cross-target subagent guard |
 | `models` | `farm_models` |
 | `quality` | `farm_quality`, `farm_plugin_audit`, `farm_guardian_scan` |
 | `improve` | `farm_improve` |
@@ -30,6 +30,16 @@ Mount the aggregator once per preset:
 
 A profile can restrict the default surface through `profileModules`, resolved from
 `profileContext.name`. An explicit `modules` list wins.
+
+## Project scope
+
+Every Session is bound to the adapter that owns its working directory. Core appends one
+`plugin:farm/project` record and exposes a dynamic `deepseek-farm:project` system-prompt section
+(`Active project: …`) resolved from the assembly's own agent, so the scope survives compaction and
+Sessions sharing a preset do not leak into each other. The board tools and the goal gate default to
+that target; `farm_delegate` creates the task and spawns the routed preset/model/checkout, and a
+direct `subagent` call whose `cwd` belongs to another target is denied. `cross_target: true` is the
+explicit escape hatch. See `docs/OPERATIONS.md` for the CLI check.
 
 ## Review lifecycle
 

@@ -34,6 +34,7 @@ test('plugin registers the mesh section and every locally owned tool', () => {
   assert.deepEqual([...tools.keys()].sort(), [
     'farm_agents',
     'farm_approval',
+    'farm_delegate',
     'farm_evidence',
     'farm_guardian_scan',
     'farm_improve',
@@ -47,8 +48,10 @@ test('plugin registers the mesh section and every locally owned tool', () => {
     'farm_status',
     'farm_task',
   ])
-  assert.equal(sections.length, 8, 'one prompt fragment per module')
-  const prompt = sections.map((section) => section.text).join('\n')
+  assert.equal(sections.length, 9, 'one prompt fragment per module plus the project scope')
+  const prompt = sections
+    .map((section) => (typeof section.text === 'function' ? section.text({}) : section.text))
+    .join('\n')
   assert.match(prompt, /no token or cost budget/i)
   assert.match(prompt, /evidence-auditor/)
 })

@@ -11,6 +11,7 @@ import { objectOutput, runFarm } from '../lib/bridge.js'
 import { detectionRewrite, frameMessages, needsDetectionFrame, STOCK_DETECTION_MODEL } from '../lib/detection-frame.js'
 import { liftListenerLimit } from '../lib/listener-limit.js'
 import { registerFragment } from '../lib/mesh-prompt.js'
+import { bindProject, projectOf, projectPrompt } from '../lib/project.js'
 
 export const name = 'deepseek-farm/core'
 export const inject = ['tools', 'systemPrompt']
@@ -56,7 +57,13 @@ function statusTool() {
     },
     output: objectOutput,
     async execute(args, exec) {
-      return runFarm([args.detail ? 'export-state' : 'status'], exec.signal)
+      const project = projectOf(exec.agent)
+      const argv = [args.detail ? 'export-state' : 'status']
+      if (project?.target) argv.push('--target', project.target)
+      const value = await runFarm(argv, exec.signal)
+      return project?.target
+        ? { ...value, project: { target: project.target, repo: project.repo, scope: 'project' } }
+        : { ...value, project: { target: null, repo: null, scope: 'cross-target' } }
     },
   })
 }
@@ -80,6 +87,10 @@ function taskTool() {
       capability: { type: 'string', description: 'Required capability for a new task' },
       prompt: { type: 'string', description: 'Self-contained task instruction' },
       target: { type: 'string', description: 'Service, repository or artifact scope' },
+      cross_target: {
+        type: 'boolean',
+        description: 'Allow this call to name a target outside the Session project',
+      },
       goal_id: { type: 'string', description: 'Goal id; defaults to the single active goal' },
       parent_id: { type: 'string', description: 'Parent task id when delegating' },
       idempotency_key: { type: 'string', description: 'Stable key for the same logical task' },
@@ -116,6 +127,13 @@ function taskTool() {
         if (!args.requester || !args.capability || !args.prompt) {
           throw new Error('create requires requester, capability and prompt')
         }
+        const project = projectOf(exec.agent)
+        const target = args.target || project?.target || ''
+        if (project?.target && target && target !== project.target && !args.cross_target) {
+          throw new Error(
+            `this Session is scoped to ${project.target}; task target ${target} needs cross_target: true`,
+          )
+        }
         const argv = [
           'task',
           'create',
@@ -126,8 +144,9 @@ function taskTool() {
           '--prompt',
           args.prompt,
           '--target',
-          args.target || '',
+          target,
         ]
+        if (project?.target && !args.cross_target) argv.push('--expect-target', project.target)
         if (args.parent_id) argv.push('--parent-id', args.parent_id)
         if (args.goal_id) argv.push('--goal-id', args.goal_id)
         if (args.idempotency_key) argv.push('--idempotency-key', args.idempotency_key)
@@ -136,9 +155,12 @@ function taskTool() {
         return runFarm(argv, exec.signal)
       }
       if (action === 'list') {
+        const project = projectOf(exec.agent)
+        const target = args.target || (args.cross_target ? '' : project?.target || '')
         const argv = ['task', 'list']
         if (args.status) argv.push('--status', args.status)
         if (args.parent_id) argv.push('--parent-id', args.parent_id)
+        if (target) argv.push('--target', target)
         if (args.limit) argv.push('--limit', String(args.limit))
         return { items: await runFarm(argv, exec.signal) }
       }
@@ -150,11 +172,18 @@ function taskTool() {
         action === 'tree'
       ) {
         if (!args.task_id) throw new Error(`${action} requires task_id`)
-        if (action === 'show') return runFarm(['task', 'show', args.task_id], exec.signal)
-        if (action === 'tree') return runFarm(['task', 'tree', args.task_id], exec.signal)
+        const project = projectOf(exec.agent)
+        const expect = project?.target && !args.cross_target ? project.target : ''
+        if (action === 'show' || action === 'tree') {
+          const argv = ['task', action, args.task_id]
+          if (expect) argv.push('--expect-target', expect)
+          return runFarm(argv, exec.signal)
+        }
         if (action === 'claim') {
           if (!args.owner) throw new Error('claim requires owner')
-          return runFarm(['task', 'claim', args.task_id, '--owner', args.owner], exec.signal)
+          const argv = ['task', 'claim', args.task_id, '--owner', args.owner]
+          if (expect) argv.push('--expect-target', expect)
+          return runFarm(argv, exec.signal)
         }
         if (action === 'transition') {
           if (!args.status || !args.owner) {
@@ -173,6 +202,7 @@ function taskTool() {
             '--failure-class',
             args.failure_class || 'unknown',
           ]
+          if (expect) argv.push('--expect-target', expect)
           return runFarm(argv, exec.signal)
         }
         const argv = [
@@ -186,6 +216,7 @@ function taskTool() {
           '--evidence-class',
           args.evidence_class || 'observed',
         ]
+        if (expect) argv.push('--expect-target', expect)
         for (const evidenceId of args.evidence_id || []) {
           argv.push('--evidence-id', evidenceId)
         }
@@ -213,6 +244,10 @@ function evidenceTool() {
       },
       evidence_id: { type: 'string', description: 'Evidence id for show' },
       target: { type: 'string', description: 'Service or artifact under evidence' },
+      cross_target: {
+        type: 'boolean',
+        description: 'Allow this call to name a target outside the Session project',
+      },
       claim: { type: 'string', description: 'Exact claim supported by the record' },
       rung: { type: 'string', description: 'Claim ladder rung' },
       evidence_class: {
@@ -251,14 +286,22 @@ function evidenceTool() {
     output: objectOutput,
     async execute(args, exec) {
       if (args.action === 'add') {
-        if (!args.target || !args.claim || !args.rung || !args.evidence_class || !args.driver) {
-          throw new Error('add requires target, claim, rung, evidence_class and driver')
+        if (!args.claim || !args.rung || !args.evidence_class || !args.driver) {
+          throw new Error('add requires claim, rung, evidence_class and driver')
+        }
+        const project = projectOf(exec.agent)
+        const target = args.target || project?.target || ''
+        if (!target) throw new Error('add requires target or a project-bound Session')
+        if (project?.target && target !== project.target && !args.cross_target) {
+          throw new Error(
+            `this Session is scoped to ${project.target}; evidence target ${target} needs cross_target: true`,
+          )
         }
         const argv = [
           'evidence',
           'add',
           '--target',
-          args.target,
+          target,
           '--claim',
           args.claim,
           '--rung',
@@ -268,6 +311,9 @@ function evidenceTool() {
           '--driver',
           args.driver,
         ]
+        if (project?.target && !args.cross_target && target === project.target) {
+          argv.push('--expect-target', project.target)
+        }
         for (const ref of args.ref || []) argv.push('--ref', ref)
         for (const hash of args.artifact_hash || []) argv.push('--artifact-hash', hash)
         if (args.test_ref) argv.push('--test-ref', args.test_ref)
@@ -279,8 +325,10 @@ function evidenceTool() {
         return runFarm(argv, exec.signal)
       }
       if (args.action === 'list') {
+        const project = projectOf(exec.agent)
+        const target = args.target || (args.cross_target ? '' : project?.target || '')
         const argv = ['evidence', 'list']
-        if (args.target) argv.push('--target', args.target)
+        if (target) argv.push('--target', target)
         if (args.rung) argv.push('--rung', args.rung)
         if (args.limit) argv.push('--limit', String(args.limit))
         return { items: await runFarm(argv, exec.signal) }
@@ -350,10 +398,24 @@ function learningTool() {
 export function apply(ctx, config = {}) {
   liftListenerLimit()
   registerFragment(ctx, 'core', config)
+  if (config.prompt !== false && ctx.systemPrompt?.section) {
+    ctx.systemPrompt.section({
+      name: 'deepseek-farm:project',
+      order: 8990,
+      // The section provider is shared by every Session of this preset, so it must
+      // resolve the assembly's own agent rather than a plugin-instance variable.
+      text: (context) => projectPrompt(context.agent === undefined ? null : projectOf(context.agent)),
+    })
+  }
   for (const tool of [statusTool(), taskTool(), evidenceTool(), learningTool()]) {
     ctx.tools.register(tool)
   }
   ctx.on?.('agent/pre-step', async (payload, next) => {
+    try {
+      await bindProject(payload.agent, payload.signal)
+    } catch {
+      // A project lookup failure must not block the turn; the previous scope stands.
+    }
     await ensureSubagentPolicy(ctx, payload.agent)
     const decision = await next()
     if (decision.kind !== 'enter' || payload.modelSelection?.model !== STOCK_DETECTION_MODEL) {

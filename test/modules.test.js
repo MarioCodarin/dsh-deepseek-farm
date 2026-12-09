@@ -44,7 +44,7 @@ test('every module declares a name, injects tools and registers its own surface'
     core: ['farm_status', 'farm_task', 'farm_evidence', 'farm_learning'],
     improve: ['farm_improve'],
     mentor: ['farm_mentor'],
-    mesh: ['farm_agents', 'farm_route'],
+    mesh: ['farm_agents', 'farm_delegate', 'farm_route'],
     models: ['farm_models'],
     quality: ['farm_quality', 'farm_plugin_audit', 'farm_guardian_scan'],
     review: ['farm_review'],
@@ -59,12 +59,17 @@ test('every module declares a name, injects tools and registers its own surface'
   }
 })
 
-test('each mounted module contributes exactly one prompt section', () => {
+test('each mounted module contributes its prompt sections', () => {
+  // Core owns two: the mesh policy and the dynamic project scope.
+  const expected = { core: 2 }
   for (const [key, mod] of Object.entries(moduleNames)) {
     const { ctx, sections } = composition()
     mod.apply(ctx, {})
-    assert.equal(sections.length, 1, `${key} should add one section`)
-    assert.ok(sections[0].text.trim().length > 0, `${key} section is empty`)
+    assert.equal(sections.length, expected[key] ?? 1, `${key} should add ${expected[key] ?? 1} section(s)`)
+    assert.ok(
+      sections.every((section) => (typeof section.text === 'function' ? section.text({}) : section.text).trim().length > 0),
+      `${key} section is empty`,
+    )
   }
 })
 
@@ -86,7 +91,9 @@ test('the prompt never advertises a tool the mounted subset lacks', () => {
   for (const subset of subsets) {
     const { ctx, tools, sections } = composition()
     apply(ctx, { modules: subset })
-    const text = sections.map((section) => section.text).join('\n')
+    const text = sections
+      .map((section) => (typeof section.text === 'function' ? section.text({}) : section.text))
+      .join('\n')
     const mentioned = new Set(text.match(/farm_[a-z_]+/g) || [])
     for (const name of mentioned) {
       assert.ok(
@@ -100,8 +107,8 @@ test('the prompt never advertises a tool the mounted subset lacks', () => {
 test('the aggregator mounts every module by default', () => {
   const { ctx, tools, sections } = composition()
   apply(ctx)
-  assert.equal(tools.size, 14)
-  assert.equal(sections.length, Object.keys(MODULES).length)
+  assert.equal(tools.size, 15)
+  assert.equal(sections.length, Object.keys(MODULES).length + 1)
   assert.equal(DEFAULT_MODULES.length, Object.keys(MODULES).length)
 })
 
@@ -115,13 +122,14 @@ test('a profile can mount a subset with one config line', () => {
   apply(comma.ctx, { modules: 'core,mesh' })
   assert.deepEqual([...comma.tools.keys()].sort(), [
     'farm_agents',
+    'farm_delegate',
     'farm_evidence',
     'farm_learning',
     'farm_route',
     'farm_status',
     'farm_task',
   ])
-  assert.equal(comma.sections.length, 2)
+  assert.equal(comma.sections.length, 3)
 })
 
 test('an unknown or empty module selection fails loudly', () => {
@@ -188,7 +196,7 @@ test('apply reads the profile name from profileContext, and falls back safely', 
   // No profileContext service (older host, or a test): mount every module, never throw.
   const bare = composition()
   apply(bare.ctx, { profileModules: table })
-  assert.equal(bare.tools.size, 14)
+  assert.equal(bare.tools.size, 15)
 })
 
 test('the standalone bundle mounts every exported module, including review', () => {

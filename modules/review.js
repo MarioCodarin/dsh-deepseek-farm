@@ -10,6 +10,7 @@ import { defineTool } from '@deepseek-ai/dsh-tools'
 
 import { objectOutput, runFarm } from '../lib/bridge.js'
 import { registerFragment } from '../lib/mesh-prompt.js'
+import { projectOf } from '../lib/project.js'
 
 export const name = 'deepseek-farm/review'
 export const inject = ['tools', 'systemPrompt']
@@ -100,8 +101,10 @@ function reviewTool() {
         return { items: await runFarm(argv, exec.signal) }
       }
       if (args.action === 'gate') {
+        const project = projectOf(exec.agent)
         const argv = ['review', 'gate']
         if (args.goal_id) argv.push('--goal-id', args.goal_id)
+        if (project?.target) argv.push('--target', project.target)
         return runFarm(argv, exec.signal)
       }
       throw new Error(`unknown farm_review action: ${args.action}`)
@@ -120,7 +123,10 @@ export function apply(ctx, config = {}) {
     const args = exec.arguments
     if (!args || args.action !== 'complete') return next()
     try {
-      const gate = await runFarm(['review', 'gate'], exec.signal)
+      const project = projectOf(exec.agent)
+      const argv = ['review', 'gate']
+      if (project?.target) argv.push('--target', project.target)
+      const gate = await runFarm(argv, exec.signal)
       if (gate.allowed) return next()
       return {
         kind: 'deny',
