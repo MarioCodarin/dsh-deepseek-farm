@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 
 import { apply as coreApply } from '../modules/core.js'
+import { apply as meshApply } from '../modules/mesh.js'
 
 function fakeSession(events = []) {
   return {
@@ -80,6 +81,44 @@ test('the policy is written once per session object', async () => {
   // One lookup per provider on the first turn; the second turn reuses the session policy.
   assert.equal(lookups, 2)
   assert.equal(session.appended.length, 1)
+})
+
+test('Kimi is reserved for the audit and operator subagents', async () => {
+  let preExecute
+  const ctx = {
+    on(event, listener) {
+      if (event === 'tools/pre-execute') preExecute = listener
+    },
+    systemPrompt: { section() { return () => {} } },
+    tools: { register() {}, execute() {} },
+    get() { return undefined },
+  }
+  meshApply(ctx)
+  const allow = async () => ({ kind: 'allow' })
+
+  const denied = await preExecute(
+    { name: 'subagent', arguments: { agent_preset: 'transport-specialist', model: 'kimi-k3.1-pro-abliterated' } },
+    allow,
+  )
+  assert.equal(denied.kind, 'deny')
+  assert.match(denied.reason, /evidence-auditor and farm-operator/)
+
+  for (const preset of ['evidence-auditor', 'farm-operator']) {
+    assert.deepEqual(
+      await preExecute(
+        { name: 'subagent', arguments: { agent_preset: preset, model: 'kimi-k3.1-pro-abliterated' } },
+        allow,
+      ),
+      { kind: 'allow' },
+    )
+  }
+  assert.deepEqual(
+    await preExecute(
+      { name: 'subagent', arguments: { agent_preset: 'transport-specialist', model: 'deepseek-v4.1-flash-fast' } },
+      allow,
+    ),
+    { kind: 'allow' },
+  )
 })
 
 test('a missing llm service or a failed lookup leaves the turn alone', async () => {

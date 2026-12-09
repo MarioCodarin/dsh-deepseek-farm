@@ -15,6 +15,10 @@ import { needsDescriptionRepair, withDescription } from '../lib/subagent-repair.
 export const name = 'deepseek-farm/mesh'
 export const inject = ['tools', 'systemPrompt']
 
+const KIMI_MODEL = 'kimi-k3.1-pro-abliterated'
+/** Kimi is the high-stakes tier: the independent auditor and the single approved live action. */
+const KIMI_PRESETS = new Set(['evidence-auditor', 'farm-operator'])
+
 function agentsTool() {
   return defineTool({
     name: 'farm_agents',
@@ -215,6 +219,15 @@ export function apply(ctx, config = {}) {
   }
   ctx.on?.('tools/pre-execute', async (exec, next) => {
     if (exec.name !== 'subagent') return next()
+    const requestedModel = exec.arguments?.model
+    if (requestedModel === KIMI_MODEL && !KIMI_PRESETS.has(exec.arguments?.agent_preset)) {
+      return {
+        kind: 'deny',
+        reason:
+          'Kimi K3.1 Pro Abliterated is reserved for evidence-auditor and farm-operator. ' +
+          'Use DeepSeek Flash Fast or DeepSeek Abliterated for this role.',
+      }
+    }
     if (consumeCrossTargetCall(exec.callId)) return next()
     const project = projectOf(exec.agent)
     if (!project?.target) return next()
