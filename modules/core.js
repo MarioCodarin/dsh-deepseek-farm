@@ -5,10 +5,18 @@
  * the records they write.
  */
 
+import { appendPluginRecord } from '@deepseek-ai/dsh-session'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 
 import { objectOutput, runFarm } from '../lib/bridge.js'
-import { detectionRewrite, frameMessages, needsDetectionFrame, STOCK_DETECTION_MODEL } from '../lib/detection-frame.js'
+import {
+  detectionRewrite,
+  frameMessages,
+  needsDetectionFrame,
+  STOCK_DETECTION_MODEL,
+  STOCK_MODELS,
+  stockWorkerPrompt,
+} from '../lib/detection-frame.js'
 import { liftListenerLimit } from '../lib/listener-limit.js'
 import { registerFragment } from '../lib/mesh-prompt.js'
 import { bindProject, projectOf, projectPrompt } from '../lib/project.js'
@@ -17,13 +25,14 @@ export const name = 'deepseek-farm/core'
 export const inject = ['tools', 'systemPrompt']
 
 const POLICY_EVENT = 'subagent/model-selection-policy'
-const POLICY_PROVIDER = 'refuseless'
+const POLICY_PROVIDERS = ['refuseless', 'neuralwatt']
 /** Sessions whose policy has been checked; a resumed Session is a new object and is checked once. */
 const policySessions = new WeakSet()
 
 /**
  * Record the farm route policy on a Session that predates the Host setting row, or on a resumed
  * Session the Host skips. The Host owns new Sessions; this only fills the gap before delegation.
+ * Both the primary catalog and the NeuralWatt fallback are listed so a child can select either.
  */
 async function ensureSubagentPolicy(ctx, agent) {
   const session = agent?.session
@@ -34,16 +43,94 @@ async function ensureSubagentPolicy(ctx, agent) {
   }
   const llm = ctx.get?.('llm')
   if (llm === undefined) return
+  const allowedModels = []
+  for (const provider of POLICY_PROVIDERS) {
+    try {
+      const models = await llm.listModels(provider)
+      allowedModels.push(...models.map(model => ({ provider, model: model.id })))
+    } catch {
+      // A provider that is not mounted is skipped; the Host row remains the primary path.
+    }
+  }
+  if (allowedModels.length === 0) return
   try {
-    const models = await llm.listModels(POLICY_PROVIDER)
-    if (models.length === 0) return
-    session.append(POLICY_EVENT, {
-      allowedModels: models.map(model => ({ provider: POLICY_PROVIDER, model: model.id })),
-    })
+    session.append(POLICY_EVENT, { allowedModels })
     policySessions.add(session)
   } catch {
     // The Host policy is the primary path; a backfill failure must not block the turn.
   }
+}
+
+const FALLBACK_EVENT = 'plugin:farm/fallback'
+const PRIMARY_PROVIDER = 'refuseless'
+const PRIMARY_MODEL = STOCK_DETECTION_MODEL
+const FALLBACK_PROVIDER = 'neuralwatt'
+const FALLBACK_MODEL = 'deepseek-v4.1-flash'
+const RETRYABLE_CODES = new Set([
+  'RATE_LIMIT',
+  'QUOTA',
+  'AUTH',
+  'MISSING_CREDENTIAL',
+  'INVALID_CREDENTIAL',
+  'SERVER',
+  'TIMEOUT',
+  'TRANSPORT',
+  'STREAM_CLOSED',
+  'EMPTY_RESPONSE',
+  'MALFORMED_RESPONSE',
+  'UNKNOWN',
+])
+const IMMEDIATE_FALLBACK_CODES = new Set([
+  'QUOTA',
+  'AUTH',
+  'MISSING_CREDENTIAL',
+  'INVALID_CREDENTIAL',
+])
+const fallbackStates = new WeakMap()
+
+/** The Selection an Agent is currently on, falling back to its creation options. */
+function routeOf(agent) {
+  const current = agent?.model?.current?.()
+  if (current?.model) return current
+  const options = agent?.options
+  return options?.model
+    ? { provider: options.provider || '', model: options.model, reasoningEffort: options.reasoningEffort }
+    : null
+}
+
+function isRetryableFailure(failure) {
+  const code = typeof failure?.code === 'string' ? failure.code : ''
+  return RETRYABLE_CODES.has(code) || code === 'HTTP_429' || /^HTTP_5\d\d$/.test(code)
+}
+
+function fallbackStateFor(agent) {
+  let state = fallbackStates.get(agent)
+  if (state === undefined) {
+    state = { turn: -1, step: -1, failures: 0, active: false }
+    fallbackStates.set(agent, state)
+  }
+  return state
+}
+
+/** Record the switch or the restore without making a fake Session a requirement. */
+function recordFallback(agent, data) {
+  const session = agent?.session
+  if (session === undefined || typeof appendPluginRecord !== 'function') return
+  try {
+    appendPluginRecord(session, FALLBACK_EVENT, data)
+  } catch {
+    // An independent Session may not be store-owned; keep the same record in its own log.
+    try {
+      session.append?.(FALLBACK_EVENT, data)
+    } catch {
+      // A fake Session may implement neither writer; the in-memory route still works.
+    }
+  }
+}
+
+/** NeuralWatt is a real option only when its credential is present. */
+function fallbackConfigured() {
+  return Boolean(process.env.NEURALWATT_API_KEY)
 }
 
 function statusTool() {
@@ -406,6 +493,12 @@ export function apply(ctx, config = {}) {
       // resolve the assembly's own agent rather than a plugin-instance variable.
       text: (context) => projectPrompt(context.agent === undefined ? null : projectOf(context.agent)),
     })
+    ctx.systemPrompt.section({
+      name: 'deepseek-farm:stock-worker',
+      order: 8995,
+      // Stock routes only. The section is empty for Kimi, Qwen and the Abliterated tier.
+      text: (context) => stockWorkerPrompt(context.modelSelection ?? routeOf(context.agent)),
+    })
   }
   for (const tool of [statusTool(), taskTool(), evidenceTool(), learningTool()]) {
     ctx.tools.register(tool)
@@ -418,7 +511,7 @@ export function apply(ctx, config = {}) {
     }
     await ensureSubagentPolicy(ctx, payload.agent)
     const decision = await next()
-    if (decision.kind !== 'enter' || payload.modelSelection?.model !== STOCK_DETECTION_MODEL) {
+    if (decision.kind !== 'enter' || !STOCK_MODELS.has(payload.modelSelection?.model)) {
       return decision
     }
     const messages = frameMessages(decision.messages)
@@ -431,7 +524,7 @@ export function apply(ctx, config = {}) {
     if (decision.kind !== 'accept'
       || exec.name !== 'farm_task'
       || exec.arguments?.action !== 'show'
-      || exec.agent?.options?.model !== STOCK_DETECTION_MODEL
+      || !STOCK_MODELS.has(routeOf(exec.agent)?.model)
       || result.isError === true
       || typeof result.value?.prompt !== 'string'
       || !needsDetectionFrame(result.value.prompt)) return decision
@@ -439,5 +532,74 @@ export function apply(ctx, config = {}) {
       kind: 'accept',
       value: { ...result.value, prompt: detectionRewrite(result.value.prompt) },
     }
+  })
+  ctx.on?.('agent/request-error', async (payload, next) => {
+    const { agent, provider, failure, turn, step } = payload
+    const route = routeOf(agent)
+    if (provider !== PRIMARY_PROVIDER
+      || route?.provider !== PRIMARY_PROVIDER
+      || route.model !== PRIMARY_MODEL) return next()
+    if (!isRetryableFailure(failure)) return next()
+    const state = fallbackStateFor(agent)
+    if (state.turn !== turn || state.step !== step) {
+      state.turn = turn
+      state.step = step
+      state.failures = 0
+    }
+    state.failures += 1
+    let downstream
+    if (!IMMEDIATE_FALLBACK_CODES.has(failure?.code) && state.failures === 1) {
+      // Let the provider retry once before spending the fallback route.
+      downstream = await next()
+      if (downstream?.kind === 'retry') return downstream
+    }
+    if (!fallbackConfigured()) return downstream
+    const to = {
+      provider: FALLBACK_PROVIDER,
+      model: FALLBACK_MODEL,
+      ...(route.reasoningEffort ? { reasoningEffort: route.reasoningEffort } : {}),
+    }
+    try {
+      if (typeof agent.model?.select !== 'function') return downstream
+      agent.model.select(to)
+    } catch {
+      return downstream
+    }
+    state.active = true
+    recordFallback(agent, {
+      action: 'switch',
+      from: { provider: route.provider, model: route.model },
+      to,
+      reason: failure?.code || 'unknown',
+      turn,
+      step,
+    })
+    return { kind: 'retry' }
+  }, { prepend: true })
+  ctx.on?.('agent/turn-stopping', ({ agent }) => {
+    const state = fallbackStates.get(agent)
+    if (state?.active !== true) return
+    const route = routeOf(agent)
+    if (route?.provider !== FALLBACK_PROVIDER || route.model !== FALLBACK_MODEL) {
+      state.active = false
+      return
+    }
+    const to = {
+      provider: PRIMARY_PROVIDER,
+      model: PRIMARY_MODEL,
+      ...(route.reasoningEffort ? { reasoningEffort: route.reasoningEffort } : {}),
+    }
+    try {
+      if (typeof agent.model?.select !== 'function') return
+      agent.model.select(to)
+    } catch {
+      return
+    }
+    state.active = false
+    recordFallback(agent, {
+      action: 'restore',
+      from: { provider: route.provider, model: route.model },
+      to,
+    })
   })
 }

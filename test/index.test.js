@@ -48,7 +48,7 @@ test('plugin registers the mesh section and every locally owned tool', () => {
     'farm_status',
     'farm_task',
   ])
-  assert.equal(sections.length, 9, 'one prompt fragment per module plus the project scope')
+  assert.equal(sections.length, 10, 'one prompt fragment per module plus the project scope and stock-worker frame')
   const prompt = sections
     .map((section) => (typeof section.text === 'function' ? section.text({}) : section.text))
     .join('\n')
@@ -82,14 +82,19 @@ test('farm_agents exposes role-to-model policy for peer delegation', { skip: !ha
   const result = await tools.get('farm_agents').execute({}, { signal })
   assert.ok(result.items.length >= 20)
   const lead = result.items.find((agent) => agent.id === 'lead')
-  assert.equal(lead.model, 'refuseless/kimi-k3.1-pro-abliterated')
+  assert.equal(lead.model, 'refuseless/deepseek-v4.1-flash-fast')
 })
 
 test('farm_models exposes complete metadata without claiming fresh route validation', { skip: !hasControlPlane }, async () => {
   const { tools } = composition()
   const signal = new AbortController().signal
   const result = await tools.get('farm_models').execute({}, { signal })
-  assert.equal(result.items.length, 10)
+  assert.equal(result.items.length, 11)
+  const fallback = result.items.find((model) => model.provider === 'neuralwatt')
+  assert.equal(fallback.id, 'deepseek-v4.1-flash')
+  assert.equal(fallback.pricing.input, 0.086)
+  assert.equal(fallback.list_pricing.input, 0.15)
+  assert.equal(fallback.fallback_for[0], 'deepseek-v4.1-flash-fast')
   const ergo = result.items.find((model) => model.id === 'ergo-1.0')
   assert.equal(ergo.pricing.input, 0.8)
   assert.equal(ergo.average_output_tokens_per_second, null)

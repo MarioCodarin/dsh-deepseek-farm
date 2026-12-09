@@ -1,5 +1,5 @@
 /**
- * Model module: the Refuseless catalog.
+ * Model module: the Refuseless catalog and the NeuralWatt fallback route.
  *
  * Prices, speeds, quantization and availability are operator-supplied catalog facts. They are
  * exposed for planning only; DSH does not meter custom-model spend.
@@ -19,9 +19,10 @@ export function apply(ctx, config = {}) {
     defineTool({
       name: 'farm_models',
       description:
-        'List the Refuseless model catalog with USD per-1M-token input/output/cached-input prices, ' +
-        'context, input modalities, advertised average output speed, max output, quantization, ' +
-        'discounts and availability. These are catalog facts, not measured DSH performance or spend.',
+        'List the Refuseless catalog and the NeuralWatt fallback route with USD per-1M-token ' +
+        'input/output/cached-input prices, context, input modalities, advertised average output ' +
+        'speed, max output, quantization, discounts and availability. These are catalog facts, not ' +
+        'measured DSH performance or spend.',
       parameters: {},
       output: objectOutput,
       async execute(_args, exec) {

@@ -28,13 +28,15 @@ function fakeCtx(llm) {
 
 const enter = async () => ({ kind: 'enter', messages: [] })
 
-test('a session without a recorded policy gets the full Refuseless route list', async () => {
+test('a session without a recorded policy gets the primary and fallback route list', async () => {
   const session = fakeSession()
   const { preStep } = fakeCtx({
-    listModels: async () => [
-      { id: 'kimi-k3.1-pro-abliterated' },
-      { id: 'deepseek-v4.1-flash-fast' },
-    ],
+    listModels: async (provider) => provider === 'refuseless'
+      ? [
+        { id: 'kimi-k3.1-pro-abliterated' },
+        { id: 'deepseek-v4.1-flash-fast' },
+      ]
+      : [{ id: 'deepseek-v4.1-flash' }],
   })
   await preStep({ agent: { session } }, enter)
   assert.deepEqual(session.appended, [{
@@ -43,6 +45,7 @@ test('a session without a recorded policy gets the full Refuseless route list', 
       allowedModels: [
         { provider: 'refuseless', model: 'kimi-k3.1-pro-abliterated' },
         { provider: 'refuseless', model: 'deepseek-v4.1-flash-fast' },
+        { provider: 'neuralwatt', model: 'deepseek-v4.1-flash' },
       ],
     },
   }])
@@ -74,7 +77,8 @@ test('the policy is written once per session object', async () => {
   })
   await preStep({ agent: { session } }, enter)
   await preStep({ agent: { session } }, enter)
-  assert.equal(lookups, 1)
+  // One lookup per provider on the first turn; the second turn reuses the session policy.
+  assert.equal(lookups, 2)
   assert.equal(session.appended.length, 1)
 })
 

@@ -60,14 +60,19 @@ test('every module declares a name, injects tools and registers its own surface'
 })
 
 test('each mounted module contributes its prompt sections', () => {
-  // Core owns two: the mesh policy and the dynamic project scope.
-  const expected = { core: 2 }
+  // Core owns three: the mesh policy, the dynamic project scope and the stock-worker frame.
+  const expected = { core: 3 }
   for (const [key, mod] of Object.entries(moduleNames)) {
     const { ctx, sections } = composition()
     mod.apply(ctx, {})
     assert.equal(sections.length, expected[key] ?? 1, `${key} should add ${expected[key] ?? 1} section(s)`)
     assert.ok(
-      sections.every((section) => (typeof section.text === 'function' ? section.text({}) : section.text).trim().length > 0),
+      sections.every((section) => {
+        const context = section.name === 'deepseek-farm:stock-worker'
+          ? { modelSelection: { provider: 'refuseless', model: 'deepseek-v4.1-flash-fast' } }
+          : {}
+        return (typeof section.text === 'function' ? section.text(context) : section.text).trim().length > 0
+      }),
       `${key} section is empty`,
     )
   }
@@ -108,7 +113,8 @@ test('the aggregator mounts every module by default', () => {
   const { ctx, tools, sections } = composition()
   apply(ctx)
   assert.equal(tools.size, 15)
-  assert.equal(sections.length, Object.keys(MODULES).length + 1)
+  // The project scope and the stock-worker section are core contributions, not modules.
+  assert.equal(sections.length, Object.keys(MODULES).length + 2)
   assert.equal(DEFAULT_MODULES.length, Object.keys(MODULES).length)
 })
 
@@ -129,7 +135,7 @@ test('a profile can mount a subset with one config line', () => {
     'farm_status',
     'farm_task',
   ])
-  assert.equal(comma.sections.length, 3)
+  assert.equal(comma.sections.length, 4)
 })
 
 test('an unknown or empty module selection fails loudly', () => {
