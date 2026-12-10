@@ -62,10 +62,12 @@ async function ensureSubagentPolicy(ctx, agent) {
 }
 
 const FALLBACK_EVENT = 'plugin:farm/fallback'
-const PRIMARY_PROVIDER = 'neuralwatt'
-const PRIMARY_MODEL = 'deepseek-v4.1-flash'
-const FALLBACK_PROVIDER = 'refuseless'
-const FALLBACK_MODEL = STOCK_DETECTION_MODEL
+/** Primary first, then fallbacks in order. A route without a resolvable key is skipped. */
+const ROUTE_CHAIN = [
+  { provider: 'orcarouter', model: 'deepseek/deepseek-v4.1-flash-1017', key: 'ORCAROUTER_API_KEY' },
+  { provider: 'neuralwatt', model: 'deepseek-v4.1-flash', key: 'NEURALWATT_API_KEY' },
+  { provider: 'refuseless', model: STOCK_DETECTION_MODEL, key: 'REFUSELESS_API_KEY' },
+]
 const RETRYABLE_CODES = new Set([
   'RATE_LIMIT',
   'QUOTA',
@@ -73,6 +75,7 @@ const RETRYABLE_CODES = new Set([
   'MISSING_CREDENTIAL',
   'INVALID_CREDENTIAL',
   'SERVER',
+  'MODEL_UNSUPPORTED',
   'TIMEOUT',
   'TRANSPORT',
   'STREAM_CLOSED',
@@ -130,17 +133,31 @@ function recordFallback(agent, data) {
   }
 }
 
-/** Refuseless is a real fallback only when its credential resolves from env or the store. */
-async function fallbackConfigured(ctx) {
-  if (process.env.REFUSELESS_API_KEY) return true
+/** Index of a route in the stock chain, or -1 for every other route. */
+function chainIndex(route) {
+  if (!route) return -1
+  return ROUTE_CHAIN.findIndex(item => item.provider === route.provider && item.model === route.model)
+}
+
+/** A route is usable only when its credential resolves from env or the store. */
+async function keyConfigured(ctx, key) {
+  if (process.env[key]) return true
   const credentials = ctx.get?.('credentials')
   if (credentials === undefined) return false
   try {
-    const resolved = await credentials.resolve('REFUSELESS_API_KEY')
+    const resolved = await credentials.resolve(key)
     return Boolean(resolved?.value)
   } catch {
     return false
   }
+}
+
+/** First later route in the chain with a resolvable key, or null. */
+async function nextConfiguredRoute(ctx, fromIndex) {
+  for (let index = fromIndex + 1; index < ROUTE_CHAIN.length; index += 1) {
+    if (await keyConfigured(ctx, ROUTE_CHAIN[index].key)) return ROUTE_CHAIN[index]
+  }
+  return null
 }
 
 function statusTool() {
@@ -549,9 +566,8 @@ export function apply(ctx, config = {}) {
   ctx.on?.('agent/request-error', async (payload, next) => {
     const { agent, provider, failure, turn, step } = payload
     const route = routeOf(agent)
-    if (provider !== PRIMARY_PROVIDER
-      || route?.provider !== PRIMARY_PROVIDER
-      || route.model !== PRIMARY_MODEL) return next()
+    const routeIndex = chainIndex(route)
+    if (provider !== route?.provider || routeIndex < 0) return next()
     if (!isRetryableFailure(failure)) return next()
     const state = fallbackStateFor(agent)
     if (state.turn !== turn || state.step !== step) {
@@ -562,14 +578,15 @@ export function apply(ctx, config = {}) {
     state.failures += 1
     let downstream
     if (!IMMEDIATE_FALLBACK_CODES.has(failure?.code) && state.failures === 1) {
-      // Let the provider retry once before spending the fallback route.
+      // Let the provider retry once before spending the next route.
       downstream = await next()
       if (downstream?.kind === 'retry') return downstream
     }
-    if (!await fallbackConfigured(ctx)) return downstream
+    const nextRoute = await nextConfiguredRoute(ctx, routeIndex)
+    if (nextRoute === null) return downstream
     const to = {
-      provider: FALLBACK_PROVIDER,
-      model: FALLBACK_MODEL,
+      provider: nextRoute.provider,
+      model: nextRoute.model,
       ...(route.reasoningEffort ? { reasoningEffort: route.reasoningEffort } : {}),
     }
     try {
@@ -578,8 +595,8 @@ export function apply(ctx, config = {}) {
       // the live object updated too; model.select() alone applies to the next step.
       const stepSelection = stepSelections.get(agent)
       if (stepSelection !== undefined && typeof stepSelection === 'object') {
-        stepSelection.provider = FALLBACK_PROVIDER
-        stepSelection.model = FALLBACK_MODEL
+        stepSelection.provider = nextRoute.provider
+        stepSelection.model = nextRoute.model
         if (to.reasoningEffort !== undefined) stepSelection.reasoningEffort = to.reasoningEffort
       }
       agent.model.select(to)
@@ -601,13 +618,14 @@ export function apply(ctx, config = {}) {
     const state = fallbackStates.get(agent)
     if (state?.active !== true) return
     const route = routeOf(agent)
-    if (route?.provider !== FALLBACK_PROVIDER || route.model !== FALLBACK_MODEL) {
+    if (chainIndex(route) <= 0) {
       state.active = false
       return
     }
+    const primary = ROUTE_CHAIN[0]
     const to = {
-      provider: PRIMARY_PROVIDER,
-      model: PRIMARY_MODEL,
+      provider: primary.provider,
+      model: primary.model,
       ...(route.reasoningEffort ? { reasoningEffort: route.reasoningEffort } : {}),
     }
     try {

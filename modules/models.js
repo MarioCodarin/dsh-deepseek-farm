@@ -1,5 +1,5 @@
 /**
- * Model module: the NeuralWatt primary route and the Refuseless catalog.
+ * Model module: the OrcaRouter primary, the NeuralWatt fallback and the Refuseless catalog.
  *
  * Prices, speeds, quantization and availability are operator-supplied catalog facts. They are
  * exposed for planning only; DSH does not meter custom-model spend.
@@ -19,7 +19,7 @@ export function apply(ctx, config = {}) {
     defineTool({
       name: 'farm_models',
       description:
-        'List the NeuralWatt primary route and the Refuseless catalog with USD per-1M-token ' +
+        'List the OrcaRouter primary, NeuralWatt fallback and Refuseless catalog with USD per-1M-token ' +
         'input/output/cached-input prices, context, input modalities, advertised average output ' +
         'speed, max output, quantization, discounts and availability. These are catalog facts, not ' +
         'measured DSH performance or spend.',
