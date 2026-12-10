@@ -130,9 +130,17 @@ function recordFallback(agent, data) {
   }
 }
 
-/** NeuralWatt is a real option only when its credential is present. */
-function fallbackConfigured() {
-  return Boolean(process.env.NEURALWATT_API_KEY)
+/** NeuralWatt is a real option only when its credential resolves from env or the store. */
+async function fallbackConfigured(ctx) {
+  if (process.env.NEURALWATT_API_KEY) return true
+  const credentials = ctx.get?.('credentials')
+  if (credentials === undefined) return false
+  try {
+    const resolved = await credentials.resolve('NEURALWATT_API_KEY')
+    return Boolean(resolved?.value)
+  } catch {
+    return false
+  }
 }
 
 function statusTool() {
@@ -558,7 +566,7 @@ export function apply(ctx, config = {}) {
       downstream = await next()
       if (downstream?.kind === 'retry') return downstream
     }
-    if (!fallbackConfigured()) return downstream
+    if (!await fallbackConfigured(ctx)) return downstream
     const to = {
       provider: FALLBACK_PROVIDER,
       model: FALLBACK_MODEL,

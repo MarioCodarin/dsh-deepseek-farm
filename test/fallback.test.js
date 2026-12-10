@@ -13,14 +13,14 @@ function fakeSession() {
   }
 }
 
-function fakeCtx() {
+function fakeCtx(services = {}) {
   const handlers = new Map()
   const sections = []
   const ctx = {
     on(event, listener) { handlers.set(event, listener) },
     systemPrompt: { section(section) { sections.push(section); return () => {} } },
     tools: { register() {} },
-    get() { return undefined },
+    get(name) { return services[name] },
   }
   coreApply(ctx)
   return { ctx, handlers, sections }
@@ -110,6 +110,48 @@ test('quota and authentication failures fall back without spending a local retry
     assert.deepEqual(result, { kind: 'retry' })
     assert.equal(retried, false)
     assert.deepEqual(agent.selections, [{ provider: 'neuralwatt', model: 'deepseek-v4.1-flash' }])
+  } finally {
+    if (previous === undefined) delete process.env.NEURALWATT_API_KEY
+    else process.env.NEURALWATT_API_KEY = previous
+  }
+})
+
+test('a stored NeuralWatt key enables the fallback without an env override', async () => {
+  const previous = process.env.NEURALWATT_API_KEY
+  delete process.env.NEURALWATT_API_KEY
+  try {
+    const { handlers } = fakeCtx({
+      credentials: {
+        resolve: async (ref) => ref === 'NEURALWATT_API_KEY' ? { value: 'stored-key' } : undefined,
+      },
+    })
+    const handler = handlers.get('agent/request-error')
+    const agent = fakeAgent()
+    const result = await handler(
+      { agent, provider: 'refuseless', failure: { code: 'QUOTA' }, turn: 1, step: 1, signal: new AbortController().signal },
+      async () => ({ kind: 'retry' }),
+    )
+    assert.deepEqual(result, { kind: 'retry' })
+    assert.deepEqual(agent.selections, [{ provider: 'neuralwatt', model: 'deepseek-v4.1-flash' }])
+  } finally {
+    if (previous === undefined) delete process.env.NEURALWATT_API_KEY
+    else process.env.NEURALWATT_API_KEY = previous
+  }
+})
+
+test('without an env or stored key the fallback stays inert', async () => {
+  const previous = process.env.NEURALWATT_API_KEY
+  delete process.env.NEURALWATT_API_KEY
+  try {
+    const { handlers } = fakeCtx()
+    const handler = handlers.get('agent/request-error')
+    const agent = fakeAgent()
+    const result = await handler(
+      { agent, provider: 'refuseless', failure: { code: 'QUOTA' }, turn: 1, step: 1, signal: new AbortController().signal },
+      async () => undefined,
+    )
+    assert.equal(result, undefined)
+    assert.equal(agent.selections.length, 0)
   } finally {
     if (previous === undefined) delete process.env.NEURALWATT_API_KEY
     else process.env.NEURALWATT_API_KEY = previous
