@@ -32,7 +32,7 @@ const policySessions = new WeakSet()
 /**
  * Record the farm route policy on a Session that predates the Host setting row, or on a resumed
  * Session the Host skips. The Host owns new Sessions; this only fills the gap before delegation.
- * Both the primary catalog and the NeuralWatt fallback are listed so a child can select either.
+ * Both the NeuralWatt primary and the Refuseless catalog are listed so a child can select either.
  */
 async function ensureSubagentPolicy(ctx, agent) {
   const session = agent?.session
@@ -62,10 +62,10 @@ async function ensureSubagentPolicy(ctx, agent) {
 }
 
 const FALLBACK_EVENT = 'plugin:farm/fallback'
-const PRIMARY_PROVIDER = 'refuseless'
-const PRIMARY_MODEL = STOCK_DETECTION_MODEL
-const FALLBACK_PROVIDER = 'neuralwatt'
-const FALLBACK_MODEL = 'deepseek-v4.1-flash'
+const PRIMARY_PROVIDER = 'neuralwatt'
+const PRIMARY_MODEL = 'deepseek-v4.1-flash'
+const FALLBACK_PROVIDER = 'refuseless'
+const FALLBACK_MODEL = STOCK_DETECTION_MODEL
 const RETRYABLE_CODES = new Set([
   'RATE_LIMIT',
   'QUOTA',
@@ -130,13 +130,13 @@ function recordFallback(agent, data) {
   }
 }
 
-/** NeuralWatt is a real option only when its credential resolves from env or the store. */
+/** Refuseless is a real fallback only when its credential resolves from env or the store. */
 async function fallbackConfigured(ctx) {
-  if (process.env.NEURALWATT_API_KEY) return true
+  if (process.env.REFUSELESS_API_KEY) return true
   const credentials = ctx.get?.('credentials')
   if (credentials === undefined) return false
   try {
-    const resolved = await credentials.resolve('NEURALWATT_API_KEY')
+    const resolved = await credentials.resolve('REFUSELESS_API_KEY')
     return Boolean(resolved?.value)
   } catch {
     return false
