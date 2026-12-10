@@ -126,14 +126,14 @@ test('review tool freezes a candidate, requires another session and opens the go
       agent: {
         id: 'session-auditor',
         session: { header: { agentPreset: 'evidence-auditor' } },
-        options: { model: 'kimi-k3.1-pro-abliterated' },
+        options: { model: 'glm-5.3-flash-abliterated' },
       },
     },
   )
   assert.equal(passed.verdict, 'pass')
   assert.equal(passed.reviewer_session, 'session-auditor')
   assert.equal(passed.reviewer_agent, 'evidence-auditor')
-  assert.equal(passed.reviewer_model, 'kimi-k3.1-pro-abliterated')
+  assert.equal(passed.reviewer_model, 'glm-5.3-flash-abliterated')
 
   const completed = await farmTask.execute(
     {

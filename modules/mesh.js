@@ -16,7 +16,7 @@ export const name = 'deepseek-farm/mesh'
 export const inject = ['tools', 'systemPrompt']
 
 const KIMI_MODEL = 'kimi-k3.1-pro-abliterated'
-/** Kimi is the high-stakes tier: the independent auditor and the single approved live action. */
+/** GLM 5.3 Flash Abliterated is the high-stakes tier (complex RE, audit, operator); Kimi is expensive and stays as the escalation option for the independent auditor and the operator's single approved live action. */
 const KIMI_PRESETS = new Set(['evidence-auditor', 'farm-operator'])
 
 function agentsTool() {
@@ -224,8 +224,9 @@ export function apply(ctx, config = {}) {
       return {
         kind: 'deny',
         reason:
-          'Kimi K3.1 Pro Abliterated is reserved for evidence-auditor and farm-operator. ' +
-          'Use DeepSeek Flash Fast or DeepSeek Abliterated for this role.',
+          'Kimi K3.1 Pro Abliterated is the escalation tier for evidence-auditor and farm-operator. ' +
+          'Use GLM 5.3 Flash Abliterated for complex/audit/operator work, the OrcaRouter stock route for ' +
+          'ordinary work, or Qwen for quick reviews.',
       }
     }
     if (consumeCrossTargetCall(exec.callId)) return next()
