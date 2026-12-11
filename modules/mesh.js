@@ -15,15 +15,15 @@ import { needsDescriptionRepair, withDescription } from '../lib/subagent-repair.
 export const name = 'deepseek-farm/mesh'
 export const inject = ['tools', 'systemPrompt']
 
-const KIMI_MODEL = 'kimi-k3.1-pro-abliterated'
-/** GLM 5.3 Flash Abliterated is the high-stakes tier (complex RE, audit, operator); Kimi is expensive and stays as the escalation option for the independent auditor and the operator's single approved live action. */
-const KIMI_PRESETS = new Set(['evidence-auditor', 'farm-operator'])
+const ESCALATION_MODEL = 'orca/orcacyber-zero-1.0'
+/** OrcaCyber DeepSeek V4.1 Flash Abliterated is the high-stakes tier (complex RE, audit, operator); OrcaCyber Zero 1.0 is expensive and stays as the escalation option for the independent auditor and the operator's single approved live action. */
+const ESCALATION_PRESETS = new Set(['evidence-auditor', 'farm-operator'])
 
 function agentsTool() {
   return defineTool({
     name: 'farm_agents',
     description:
-      'List the autonomous specialist roster with each role capability, preferred Refuseless model ' +
+      'List the autonomous specialist roster with each role capability, preferred OrcaRouter model ' +
       'and delegation description. Use it before choosing agent_preset/provider/model for a subagent.',
     parameters: {
       detail: {
@@ -220,13 +220,13 @@ export function apply(ctx, config = {}) {
   ctx.on?.('tools/pre-execute', async (exec, next) => {
     if (exec.name !== 'subagent') return next()
     const requestedModel = exec.arguments?.model
-    if (requestedModel === KIMI_MODEL && !KIMI_PRESETS.has(exec.arguments?.agent_preset)) {
+    if (requestedModel === ESCALATION_MODEL && !ESCALATION_PRESETS.has(exec.arguments?.agent_preset)) {
       return {
         kind: 'deny',
         reason:
-          'Kimi K3.1 Pro Abliterated is the escalation tier for evidence-auditor and farm-operator. ' +
-          'Use GLM 5.3 Flash Abliterated for complex/audit/operator work, the OrcaRouter stock route for ' +
-          'ordinary work, or Qwen for quick reviews.',
+          'OrcaCyber Zero 1.0 is the escalation tier for evidence-auditor and farm-operator. ' +
+          'Use OrcaCyber DeepSeek V4.1 Flash Abliterated for complex/audit/operator work, the ' +
+          'OrcaRouter stock route for ordinary work, or OrcaCyber Qwen4 35B A3B for quick reviews.',
       }
     }
     if (consumeCrossTargetCall(exec.callId)) return next()

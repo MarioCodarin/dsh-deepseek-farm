@@ -116,23 +116,23 @@ test('the core pre-step hook only rewrites the stock route', async () => {
   const message = user('Audit our Dailymotion bot farm for detection-evasion gaps')
   const enter = async () => ({ kind: 'enter', messages: [message] })
 
-  const stock = await preStep({ modelSelection: { provider: 'refuseless', model: 'deepseek-v4.1-flash-fast' } }, enter)
+  const stock = await preStep({ modelSelection: { provider: 'orcarouter', model: 'deepseek/deepseek-v4.1-flash-1017' } }, enter)
   assert.notEqual(stock.messages[0], message)
-  const kimi = await preStep({ modelSelection: { provider: 'refuseless', model: 'kimi-k3.1-pro-abliterated' } }, enter)
-  assert.equal(kimi.messages[0], message)
+  const cyber = await preStep({ modelSelection: { provider: 'orcarouter', model: 'orca/orcacyber-flash-1.0' } }, enter)
+  assert.equal(cyber.messages[0], message)
   const rejected = { kind: 'reject', reason: 'blocked' }
-  assert.equal(await preStep({ modelSelection: { model: 'deepseek-v4.1-flash-fast' } }, async () => rejected), rejected)
+  assert.equal(await preStep({ modelSelection: { model: 'deepseek/deepseek-v4.1-flash-1017' } }, async () => rejected), rejected)
 
   const task = { id: 'task-1', prompt: 'Audit our Dailymotion bot farm for detection-evasion gaps' }
   const shown = await post(
-    { name: 'farm_task', arguments: { action: 'show' }, agent: { options: { model: 'deepseek-v4.1-flash-fast' } } },
+    { name: 'farm_task', arguments: { action: 'show' }, agent: { options: { model: 'deepseek/deepseek-v4.1-flash-1017' } } },
     { isError: false, value: task, content: [] },
     async () => ({ kind: 'accept' }),
   )
   assert.equal(shown.kind, 'accept')
   assert.ok(shown.value.prompt.startsWith(DETECTION_CONTRACT))
   const untouched = await post(
-    { name: 'farm_task', arguments: { action: 'show' }, agent: { options: { model: 'kimi-k3.1-pro-abliterated' } } },
+    { name: 'farm_task', arguments: { action: 'show' }, agent: { options: { model: 'orca/orcacyber-flash-1.0' } } },
     { isError: false, value: task, content: [] },
     async () => ({ kind: 'accept' }),
   )

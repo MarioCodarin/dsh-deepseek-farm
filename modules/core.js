@@ -13,7 +13,6 @@ import {
   detectionRewrite,
   frameMessages,
   needsDetectionFrame,
-  STOCK_DETECTION_MODEL,
   STOCK_MODELS,
   stockWorkerPrompt,
 } from '../lib/detection-frame.js'
@@ -25,14 +24,16 @@ export const name = 'deepseek-farm/core'
 export const inject = ['tools', 'systemPrompt']
 
 const POLICY_EVENT = 'subagent/model-selection-policy'
-const POLICY_PROVIDERS = ['refuseless', 'neuralwatt']
+// OrcaRouter is the sole provider (operator directive 2026-12-10); the Refuseless and
+// NeuralWatt policy providers are gone, so only the OrcaRouter catalog is listed here.
+const POLICY_PROVIDERS = ['orcarouter']
 /** Sessions whose policy has been checked; a resumed Session is a new object and is checked once. */
 const policySessions = new WeakSet()
 
 /**
  * Record the farm route policy on a Session that predates the Host setting row, or on a resumed
  * Session the Host skips. The Host owns new Sessions; this only fills the gap before delegation.
- * Both the NeuralWatt primary and the Refuseless catalog are listed so a child can select either.
+ * The OrcaRouter catalog is listed so a child can select any route (stock or OrcaCyber).
  */
 async function ensureSubagentPolicy(ctx, agent) {
   const session = agent?.session
@@ -62,11 +63,14 @@ async function ensureSubagentPolicy(ctx, agent) {
 }
 
 const FALLBACK_EVENT = 'plugin:farm/fallback'
-/** Primary first, then fallbacks in order. A route without a resolvable key is skipped. */
+/**
+ * OrcaRouter is the sole provider, so the chain is a single route. There is no cross-provider
+ * failover any more: if OrcaRouter cannot serve the stock route the turn fails and the farm
+ * stalls rather than silently moving to NeuralWatt/Refuseless (operator directive 2026-12-10).
+ * OrcaRouter's own retryPolicy still covers transient provider errors before this point.
+ */
 const ROUTE_CHAIN = [
   { provider: 'orcarouter', model: 'deepseek/deepseek-v4.1-flash-1017', key: 'ORCAROUTER_API_KEY' },
-  { provider: 'neuralwatt', model: 'deepseek-v4.1-flash', key: 'NEURALWATT_API_KEY' },
-  { provider: 'refuseless', model: STOCK_DETECTION_MODEL, key: 'REFUSELESS_API_KEY' },
 ]
 const RETRYABLE_CODES = new Set([
   'RATE_LIMIT',
@@ -523,7 +527,8 @@ export function apply(ctx, config = {}) {
     ctx.systemPrompt.section({
       name: 'deepseek-farm:stock-worker',
       order: 8995,
-      // Stock routes only. The section is empty for Kimi, Qwen and the Abliterated tier.
+      // Stock routes only. The section is empty for the OrcaCyber routes, which are already
+      // refusal-free.
       text: (context) => stockWorkerPrompt(context.modelSelection ?? routeOf(context.agent)),
     })
   }

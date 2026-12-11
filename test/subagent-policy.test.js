@@ -29,24 +29,23 @@ function fakeCtx(llm) {
 
 const enter = async () => ({ kind: 'enter', messages: [] })
 
-test('a session without a recorded policy gets the primary and fallback route list', async () => {
+test('a session without a recorded policy gets the OrcaRouter catalog', async () => {
   const session = fakeSession()
   const { preStep } = fakeCtx({
-    listModels: async (provider) => provider === 'refuseless'
+    listModels: async (provider) => provider === 'orcarouter'
       ? [
-        { id: 'kimi-k3.1-pro-abliterated' },
-        { id: 'deepseek-v4.1-flash-fast' },
+        { id: 'deepseek/deepseek-v4.1-flash-1017' },
+        { id: 'orca/orcacyber-flash-1.0' },
       ]
-      : [{ id: 'deepseek-v4.1-flash' }],
+      : [],
   })
   await preStep({ agent: { session } }, enter)
   assert.deepEqual(session.appended, [{
     type: 'subagent/model-selection-policy',
     data: {
       allowedModels: [
-        { provider: 'refuseless', model: 'kimi-k3.1-pro-abliterated' },
-        { provider: 'refuseless', model: 'deepseek-v4.1-flash-fast' },
-        { provider: 'neuralwatt', model: 'deepseek-v4.1-flash' },
+        { provider: 'orcarouter', model: 'deepseek/deepseek-v4.1-flash-1017' },
+        { provider: 'orcarouter', model: 'orca/orcacyber-flash-1.0' },
       ],
     },
   }])
@@ -73,17 +72,18 @@ test('the policy is written once per session object', async () => {
   const { preStep } = fakeCtx({
     listModels: async () => {
       lookups += 1
-      return [{ id: 'deepseek-v4.1-flash-fast' }]
+      return [{ id: 'deepseek/deepseek-v4.1-flash-1017' }]
     },
   })
   await preStep({ agent: { session } }, enter)
   await preStep({ agent: { session } }, enter)
-  // One lookup per provider on the first turn; the second turn reuses the session policy.
-  assert.equal(lookups, 2)
+  // OrcaRouter is the sole provider, so one lookup on the first turn; the second turn reuses
+  // the session policy.
+  assert.equal(lookups, 1)
   assert.equal(session.appended.length, 1)
 })
 
-test('Kimi is reserved for the audit and operator subagents', async () => {
+test('the escalation tier is reserved for the audit and operator subagents', async () => {
   let preExecute
   const ctx = {
     on(event, listener) {
@@ -97,7 +97,7 @@ test('Kimi is reserved for the audit and operator subagents', async () => {
   const allow = async () => ({ kind: 'allow' })
 
   const denied = await preExecute(
-    { name: 'subagent', arguments: { agent_preset: 'transport-specialist', model: 'kimi-k3.1-pro-abliterated' } },
+    { name: 'subagent', arguments: { agent_preset: 'transport-specialist', model: 'orca/orcacyber-zero-1.0' } },
     allow,
   )
   assert.equal(denied.kind, 'deny')
@@ -106,7 +106,7 @@ test('Kimi is reserved for the audit and operator subagents', async () => {
   for (const preset of ['evidence-auditor', 'farm-operator']) {
     assert.deepEqual(
       await preExecute(
-        { name: 'subagent', arguments: { agent_preset: preset, model: 'kimi-k3.1-pro-abliterated' } },
+        { name: 'subagent', arguments: { agent_preset: preset, model: 'orca/orcacyber-zero-1.0' } },
         allow,
       ),
       { kind: 'allow' },
@@ -114,7 +114,7 @@ test('Kimi is reserved for the audit and operator subagents', async () => {
   }
   assert.deepEqual(
     await preExecute(
-      { name: 'subagent', arguments: { agent_preset: 'transport-specialist', model: 'deepseek-v4.1-flash-fast' } },
+      { name: 'subagent', arguments: { agent_preset: 'transport-specialist', model: 'deepseek/deepseek-v4.1-flash-1017' } },
       allow,
     ),
     { kind: 'allow' },

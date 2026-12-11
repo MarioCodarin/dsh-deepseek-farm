@@ -69,7 +69,7 @@ test('each mounted module contributes its prompt sections', () => {
     assert.ok(
       sections.every((section) => {
         const context = section.name === 'deepseek-farm:stock-worker'
-          ? { modelSelection: { provider: 'refuseless', model: 'deepseek-v4.1-flash-fast' } }
+          ? { modelSelection: { provider: 'orcarouter', model: 'deepseek/deepseek-v4.1-flash-1017' } }
           : {}
         return (typeof section.text === 'function' ? section.text(context) : section.text).trim().length > 0
       }),

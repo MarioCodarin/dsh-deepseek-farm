@@ -126,14 +126,14 @@ test('review tool freezes a candidate, requires another session and opens the go
       agent: {
         id: 'session-auditor',
         session: { header: { agentPreset: 'evidence-auditor' } },
-        options: { model: 'glm-5.3-flash-abliterated' },
+        options: { model: 'orca/orcacyber-flash-1.0' },
       },
     },
   )
   assert.equal(passed.verdict, 'pass')
   assert.equal(passed.reviewer_session, 'session-auditor')
   assert.equal(passed.reviewer_agent, 'evidence-auditor')
-  assert.equal(passed.reviewer_model, 'glm-5.3-flash-abliterated')
+  assert.equal(passed.reviewer_model, 'orca/orcacyber-flash-1.0')
 
   const completed = await farmTask.execute(
     {
