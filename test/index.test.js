@@ -82,21 +82,22 @@ test('farm_agents exposes role-to-model policy for peer delegation', { skip: !ha
   const result = await tools.get('farm_agents').execute({}, { signal })
   assert.ok(result.items.length >= 20)
   const lead = result.items.find((agent) => agent.id === 'lead')
-  assert.equal(lead.model, 'orcarouter/deepseek/deepseek-v4.1-flash-1017')
+  assert.equal(lead.model, 'orcarouter/deepseek/deepseek-v4.1-flash-1214')
 })
 
 test('farm_models exposes complete metadata without claiming fresh route validation', { skip: !hasControlPlane }, async () => {
   const { tools } = composition()
   const signal = new AbortController().signal
   const result = await tools.get('farm_models').execute({}, { signal })
-  // OrcaRouter is the sole provider (operator directive 2026-12-10): the stock primary plus
-  // the four ZDR OrcaCyber routes. The NeuralWatt and Refuseless fallbacks are gone.
-  assert.equal(result.items.length, 5)
+  // OrcaRouter is the sole provider (operator directive 2026-12-10): two stock DeepSeek
+  // snapshots (1214 primary since the 2026-12-15 retier + 1017 previous checkpoint) and six ZDR
+  // OrcaCyber routes. The NeuralWatt and Refuseless fallbacks are gone.
+  assert.equal(result.items.length, 8)
   assert.ok(result.items.every((model) => model.provider === 'orcarouter'))
   const primary = result.items.find((model) => model.role === 'primary')
-  assert.equal(primary.id, 'deepseek/deepseek-v4.1-flash-1017')
-  assert.equal(primary.pricing.input, 0.075)
-  assert.equal(primary.list_pricing.input, 0.15)
+  assert.equal(primary.id, 'deepseek/deepseek-v4.1-flash-1214')
+  assert.equal(primary.pricing.input, 0.15)
+  assert.equal(primary.list_pricing.input, 0.3)
   // No cross-provider fallbacks remain, so no route carries a fallback rank.
   assert.ok(result.items.every((model) => model.fallback_rank == null))
   // ZDR is a hard requirement: every route is zero-retention.
@@ -105,6 +106,13 @@ test('farm_models exposes complete metadata without claiming fresh route validat
   assert.equal(zero.pricing.input, 3.0)
   assert.equal(zero.harness_smoke_tested, false)
   assert.equal(result.items.some((model) => model.harness_smoke_verified), false)
+  // The 2026-12-15 GET /v1/models read added the 1214 snapshots and Zero 1.5; the same-day
+  // operator retier made 1214 the primary route. Exactly one route carries the role.
+  assert.deepEqual(
+    result.items.map((model) => model.id).filter((id) => /1214|1\.5$/.test(id)).sort(),
+    ['deepseek/deepseek-v4.1-flash-1214', 'orca/orcacyber-flash-1214', 'orca/orcacyber-zero-1.5'],
+  )
+  assert.equal(result.items.filter((model) => model.role === 'primary').length, 1)
 })
 
 test('farm_approval cannot self-approve or decide through the agent tool', { skip: !hasControlPlane }, async () => {
