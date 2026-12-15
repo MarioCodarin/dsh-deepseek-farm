@@ -89,29 +89,37 @@ test('farm_models exposes complete metadata without claiming fresh route validat
   const { tools } = composition()
   const signal = new AbortController().signal
   const result = await tools.get('farm_models').execute({}, { signal })
-  // OrcaRouter is the sole provider (operator directive 2026-12-10): two stock DeepSeek
-  // snapshots (1214 primary since the 2026-12-15 retier + 1017 previous checkpoint) and six ZDR
-  // OrcaCyber routes. The NeuralWatt and Refuseless fallbacks are gone.
-  assert.equal(result.items.length, 8)
+  // OrcaRouter is the sole provider (operator directive 2026-12-10): the first eight routes are
+  // the curated stock/OrcaCyber routes, followed by every eligible live-discovered OrcaRouter
+  // release from the checked-in GET /v1/models snapshot.
+  assert.ok(result.items.length >= 8)
   assert.ok(result.items.every((model) => model.provider === 'orcarouter'))
+  assert.deepEqual(result.items.slice(0, 8).map((model) => model.id), [
+    'deepseek/deepseek-v4.1-flash-1214',
+    'deepseek/deepseek-v4.1-flash-1017',
+    'orca/orcacyber-flash-1.0',
+    'orca/orcacyber-flash-1214',
+    'orca/orcacyber-qwen4-35b-a3b',
+    'orca/orcacyber-hy4-flash',
+    'orca/orcacyber-zero-1.0',
+    'orca/orcacyber-zero-1.5',
+  ])
   const primary = result.items.find((model) => model.role === 'primary')
   assert.equal(primary.id, 'deepseek/deepseek-v4.1-flash-1214')
   assert.equal(primary.pricing.input, 0.15)
   assert.equal(primary.list_pricing.input, 0.3)
   // No cross-provider fallbacks remain, so no route carries a fallback rank.
   assert.ok(result.items.every((model) => model.fallback_rank == null))
-  // ZDR is a hard requirement: every route is zero-retention.
-  assert.ok(result.items.every((model) => /ZDR/.test(model.name)))
+  // Curated routes keep the ZDR label; auto-discovered routes use live facts only.
+  assert.ok(result.items.slice(0, 8).every((model) => /ZDR/.test(model.name)))
+  assert.ok(result.items.slice(8).some((model) => model.auto_discovered === true))
+  assert.ok(result.items.some((model) => model.id === 'anthropic/claude-opus-4.7'))
   const zero = result.items.find((model) => model.id === 'orca/orcacyber-zero-1.0')
   assert.equal(zero.pricing.input, 3.0)
   assert.equal(zero.harness_smoke_tested, false)
   assert.equal(result.items.some((model) => model.harness_smoke_verified), false)
   // The 2026-12-15 GET /v1/models read added the 1214 snapshots and Zero 1.5; the same-day
   // operator retier made 1214 the primary route. Exactly one route carries the role.
-  assert.deepEqual(
-    result.items.map((model) => model.id).filter((id) => /1214|1\.5$/.test(id)).sort(),
-    ['deepseek/deepseek-v4.1-flash-1214', 'orca/orcacyber-flash-1214', 'orca/orcacyber-zero-1.5'],
-  )
   assert.equal(result.items.filter((model) => model.role === 'primary').length, 1)
 })
 

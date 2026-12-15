@@ -5,7 +5,7 @@
  * the records they write.
  */
 
-import { appendPluginRecord } from '@deepseek-ai/dsh-session'
+import { appendPluginRecord } from '@deepseek-ai/dsh-session-store'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 
 import { objectOutput, runFarm } from '../lib/bridge.js'
