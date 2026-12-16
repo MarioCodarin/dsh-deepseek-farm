@@ -29,13 +29,15 @@ function fakeCtx(llm) {
 
 const enter = async () => ({ kind: 'enter', messages: [] })
 
-test('a session without a recorded policy gets the OrcaRouter catalog', async () => {
+test('a session policy is restricted to the 1214 subagent route', async () => {
   const session = fakeSession()
   const { preStep } = fakeCtx({
     listModels: async (provider) => provider === 'orcarouter'
       ? [
+        { id: 'deepseek/deepseek-v4.1-flash-1214' },
         { id: 'deepseek/deepseek-v4.1-flash-1017' },
         { id: 'orca/orcacyber-flash-1.0' },
+        { id: 'anthropic/claude-opus-5.5' },
       ]
       : [],
   })
@@ -44,8 +46,7 @@ test('a session without a recorded policy gets the OrcaRouter catalog', async ()
     type: 'subagent/model-selection-policy',
     data: {
       allowedModels: [
-        { provider: 'orcarouter', model: 'deepseek/deepseek-v4.1-flash-1017' },
-        { provider: 'orcarouter', model: 'orca/orcacyber-flash-1.0' },
+        { provider: 'orcarouter', model: 'deepseek/deepseek-v4.1-flash-1214' },
       ],
     },
   }])
@@ -72,7 +73,7 @@ test('the policy is written once per session object', async () => {
   const { preStep } = fakeCtx({
     listModels: async () => {
       lookups += 1
-      return [{ id: 'deepseek/deepseek-v4.1-flash-1017' }]
+      return [{ id: 'deepseek/deepseek-v4.1-flash-1214' }]
     },
   })
   await preStep({ agent: { session } }, enter)
@@ -83,7 +84,7 @@ test('the policy is written once per session object', async () => {
   assert.equal(session.appended.length, 1)
 })
 
-test('the escalation tier is reserved for the audit and operator subagents', async () => {
+test('every delegated model override is pinned to 1214', async () => {
   let preExecute
   const ctx = {
     on(event, listener) {
@@ -96,25 +97,25 @@ test('the escalation tier is reserved for the audit and operator subagents', asy
   meshApply(ctx)
   const allow = async () => ({ kind: 'allow' })
 
-  const denied = await preExecute(
-    { name: 'subagent', arguments: { agent_preset: 'transport-specialist', model: 'orca/orcacyber-zero-1.0' } },
-    allow,
-  )
-  assert.equal(denied.kind, 'deny')
-  assert.match(denied.reason, /evidence-auditor and farm-operator/)
-
-  for (const preset of ['evidence-auditor', 'farm-operator']) {
-    assert.deepEqual(
-      await preExecute(
-        { name: 'subagent', arguments: { agent_preset: preset, model: 'orca/orcacyber-zero-1.0' } },
-        allow,
-      ),
-      { kind: 'allow' },
+  for (const model of ['orca/orcacyber-zero-1.0', 'orca/orcacyber-flash-1.0', 'deepseek/deepseek-v4.1-flash-1017']) {
+    const denied = await preExecute(
+      { name: 'subagent', arguments: { agent_preset: 'transport-specialist', model } },
+      allow,
     )
+    assert.equal(denied.kind, 'deny', model)
+    assert.match(denied.reason, /1214/)
   }
+
   assert.deepEqual(
     await preExecute(
-      { name: 'subagent', arguments: { agent_preset: 'transport-specialist', model: 'deepseek/deepseek-v4.1-flash-1017' } },
+      { name: 'subagent', arguments: { agent_preset: 'transport-specialist', model: 'deepseek/deepseek-v4.1-flash-1214' } },
+      allow,
+    ),
+    { kind: 'allow' },
+  )
+  assert.deepEqual(
+    await preExecute(
+      { name: 'subagent', arguments: { agent_preset: 'evidence-auditor' } },
       allow,
     ),
     { kind: 'allow' },

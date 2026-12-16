@@ -15,9 +15,9 @@ import { needsDescriptionRepair, withDescription } from '../lib/subagent-repair.
 export const name = 'deepseek-farm/mesh'
 export const inject = ['tools', 'systemPrompt']
 
-const ESCALATION_MODEL = 'orca/orcacyber-zero-1.0'
-/** OrcaCyber DeepSeek V4.1 Flash Abliterated is the high-stakes tier (complex RE, audit, operator); OrcaCyber Zero 1.0 is expensive and stays as the escalation option for the independent auditor and the operator's single approved live action. */
-const ESCALATION_PRESETS = new Set(['evidence-auditor', 'farm-operator'])
+const SUBAGENT_MODEL = 'deepseek/deepseek-v4.1-flash-1214'
+/** Every delegated role uses the stock 1214 route. OrcaCyber and other expensive catalog
+ * models remain visible as metadata, but a subagent may not select them explicitly. */
 
 function agentsTool() {
   return defineTool({
@@ -220,13 +220,12 @@ export function apply(ctx, config = {}) {
   ctx.on?.('tools/pre-execute', async (exec, next) => {
     if (exec.name !== 'subagent') return next()
     const requestedModel = exec.arguments?.model
-    if (requestedModel === ESCALATION_MODEL && !ESCALATION_PRESETS.has(exec.arguments?.agent_preset)) {
+    if (requestedModel && requestedModel !== SUBAGENT_MODEL) {
       return {
         kind: 'deny',
         reason:
-          'OrcaCyber Zero 1.0 is the escalation tier for evidence-auditor and farm-operator. ' +
-          'Use OrcaCyber DeepSeek V4.1 Flash Abliterated for complex/audit/operator work, the ' +
-          'OrcaRouter stock route for ordinary work, or OrcaCyber Qwen4 35B A3B for quick reviews.',
+          `Farm subagents run only on ${SUBAGENT_MODEL}. Remove the explicit model override ` +
+          'or use that route; expensive OrcaCyber and third-party models are not delegable.',
       }
     }
     if (consumeCrossTargetCall(exec.callId)) return next()

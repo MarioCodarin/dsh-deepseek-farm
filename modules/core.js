@@ -30,10 +30,12 @@ const POLICY_PROVIDERS = ['orcarouter']
 /** Sessions whose policy has been checked; a resumed Session is a new object and is checked once. */
 const policySessions = new WeakSet()
 
+const SUBAGENT_MODEL_ID = 'deepseek/deepseek-v4.1-flash-1214'
 /**
  * Record the farm route policy on a Session that predates the Host setting row, or on a resumed
  * Session the Host skips. The Host owns new Sessions; this only fills the gap before delegation.
- * The OrcaRouter catalog is listed so a child can select any route (stock or OrcaCyber).
+ * Delegated work is pinned to DeepSeek V4.1 Flash 1214. The full OrcaRouter catalog remains
+ * available to the parent as metadata, but a child cannot select an expensive route by itself.
  */
 async function ensureSubagentPolicy(ctx, agent) {
   const session = agent?.session
@@ -48,7 +50,9 @@ async function ensureSubagentPolicy(ctx, agent) {
   for (const provider of POLICY_PROVIDERS) {
     try {
       const models = await llm.listModels(provider)
-      allowedModels.push(...models.map(model => ({ provider, model: model.id })))
+      allowedModels.push(...models
+        .filter(model => model.id === SUBAGENT_MODEL_ID)
+        .map(model => ({ provider, model: model.id })))
     } catch {
       // A provider that is not mounted is skipped; the Host row remains the primary path.
     }
