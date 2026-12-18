@@ -42,12 +42,14 @@ function fakeAgent(model = 'deepseek/deepseek-v4.1-flash-1017', provider = 'orca
 }
 
 const ORCA = { provider: 'orcarouter', model: 'deepseek/deepseek-v4.1-flash-1017' }
-const ORCACYBER = { provider: 'orcarouter', model: 'orca/orcacyber-flash-1.0' }
+const OPENCODE = { provider: 'opencode-go', model: 'deepseek-v4.1-flash' }
+const ORCACYBER = { provider: 'orcarouter', model: 'orca/orcacyber-hy4-flash' }
 
-test('only the OrcaRouter stock route gets the worker prompt', () => {
+test('only stock routes get the worker prompt, never OrcaCyber abliterated routes', () => {
   assert.equal(stockWorkerPrompt(ORCA), STOCK_WORKER_PROMPT)
+  assert.equal(stockWorkerPrompt(OPENCODE), STOCK_WORKER_PROMPT)
   // OrcaCyber routes are refusal-free cyber post-trains; they answer detection prompts
-  // without the stock-worker frame, and the removed providers are no longer stock routes.
+  // without the stock-worker frame.
   assert.equal(stockWorkerPrompt(ORCACYBER), '')
   assert.equal(stockWorkerPrompt({}), '')
 })
@@ -56,41 +58,87 @@ test('the stock worker system section follows the assembly model selection', asy
   const { sections } = fakeCtx()
   const section = sections.find(item => item.name === 'deepseek-farm:stock-worker')
   assert.ok(section)
-  assert.equal(section.text({ modelSelection: ORCA }), STOCK_WORKER_PROMPT)
+  assert.equal(section.text({ modelSelection: OPENCODE }), STOCK_WORKER_PROMPT)
   assert.equal(section.text({ modelSelection: ORCACYBER }), '')
 })
 
-test('a retryable failure is retried by the provider, not a cross-provider switch', async () => {
+test('a retryable failure is retried by the provider before switching', async () => {
   const { handlers } = fakeCtx()
   const handler = handlers.get('agent/request-error')
-  const agent = fakeAgent()
+  const agent = fakeAgent(OPENCODE.model, OPENCODE.provider)
   let retried = false
   const downstream = async () => { retried = true; return { kind: 'retry' } }
   const result = await handler(
-    { agent, provider: 'orcarouter', failure: { code: 'RATE_LIMIT' }, turn: 1, step: 1, signal: new AbortController().signal },
+    { agent, provider: 'opencode-go', failure: { code: 'RATE_LIMIT' }, turn: 1, step: 1, signal: new AbortController().signal },
     downstream,
   )
   assert.deepEqual(result, { kind: 'retry' })
   assert.equal(retried, true)
-  // OrcaRouter is the sole provider: the chain has one route, so there is no second route
-  // to switch to and the selection never changes.
   assert.deepEqual(agent.selections, [])
 })
 
-test('an immediate-fallback code ends the turn without a switch', async () => {
+test('an immediate-fallback code switches from OpenCode Go to OrcaRouter when configured', async () => {
+  const previousOrca = process.env.ORCAROUTER_API_KEY
+  process.env.ORCAROUTER_API_KEY = 'test-orca-key'
+  try {
+    const { handlers } = fakeCtx()
+    const handler = handlers.get('agent/request-error')
+    const agent = fakeAgent(OPENCODE.model, OPENCODE.provider)
+    let retried = false
+    const result = await handler(
+      { agent, provider: 'opencode-go', failure: { code: 'QUOTA' }, turn: 1, step: 1, signal: new AbortController().signal },
+      async () => { retried = true; return { kind: 'retry' } },
+    )
+    assert.deepEqual(result, { kind: 'retry' })
+    assert.equal(retried, false)
+    assert.deepEqual(agent.selections, [
+      { provider: 'orcarouter', model: 'deepseek/deepseek-v4.1-flash-1214' },
+    ])
+  } finally {
+    if (previousOrca === undefined) delete process.env.ORCAROUTER_API_KEY
+    else process.env.ORCAROUTER_API_KEY = previousOrca
+  }
+})
+
+test('stock refusal or ESCALATE escalates to orcarouter/orca/orcacyber-hy4-flash', async () => {
+  const previousOrca = process.env.ORCAROUTER_API_KEY
+  process.env.ORCAROUTER_API_KEY = 'test-orca-key'
+  try {
+    const { handlers } = fakeCtx()
+    const postStep = handlers.get('agent/post-step')
+    const agent = fakeAgent(OPENCODE.model, OPENCODE.provider)
+    await postStep(
+      { agent, text: 'ESCALATE: requires native anti-tamper symbol analysis' },
+      async () => ({ kind: 'continue' }),
+    )
+    assert.deepEqual(agent.selections, [
+      { provider: 'orcarouter', model: 'orca/orcacyber-hy4-flash' },
+    ])
+  } finally {
+    if (previousOrca === undefined) delete process.env.ORCAROUTER_API_KEY
+    else process.env.ORCAROUTER_API_KEY = previousOrca
+  }
+})
+
+test('opencode-go requests receive x-opencode-session and x-opencode-request headers', () => {
   const { handlers } = fakeCtx()
-  const handler = handlers.get('agent/request-error')
-  const agent = fakeAgent()
-  let retried = false
-  const result = await handler(
-    { agent, provider: 'orcarouter', failure: { code: 'QUOTA' }, turn: 1, step: 1, signal: new AbortController().signal },
-    async () => { retried = true; return { kind: 'retry' } },
+  const headerHook = handlers.get('llm-pi-ai/request-headers')
+  assert.ok(headerHook)
+  const opencodeHeaders = headerHook(
+    { provider: 'opencode-go', model: 'deepseek-v4.1-flash', sessionId: 'ses-123' },
+    new Headers(),
+    () => new Headers(),
   )
-  // QUOTA skips the provider retry, and with no second route the turn ends (the farm stalls
-  // rather than failing over, per the operator directive).
-  assert.equal(result, undefined)
-  assert.equal(retried, false)
-  assert.deepEqual(agent.selections, [])
+  assert.equal(opencodeHeaders.get('x-opencode-session'), 'ses-123')
+  assert.match(opencodeHeaders.get('x-opencode-request'), /^req_/)
+  assert.equal(opencodeHeaders.get('x-opencode-client'), 'opencode/2.5.1')
+
+  const orcaHeaders = headerHook(
+    { provider: 'orcarouter', model: 'orca/orcacyber-hy4-flash', sessionId: 'ses-123' },
+    new Headers(),
+    () => new Headers(),
+  )
+  assert.equal(orcaHeaders.get('x-opencode-session'), null)
 })
 
 test('non-retryable failures stay put', async () => {

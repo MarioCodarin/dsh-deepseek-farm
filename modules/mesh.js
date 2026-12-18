@@ -15,9 +15,29 @@ import { needsDescriptionRepair, withDescription } from '../lib/subagent-repair.
 export const name = 'deepseek-farm/mesh'
 export const inject = ['tools', 'systemPrompt']
 
-const SUBAGENT_MODEL = 'deepseek/deepseek-v4.1-flash-1214'
-/** Every delegated role uses the stock 1214 route. OrcaCyber and other expensive catalog
- * models remain visible as metadata, but a subagent may not select them explicitly. */
+const ALLOWED_MODELS_BY_PROVIDER = {
+  'opencode-go': new Set(['deepseek-v4.1-flash', 'deepseek-v4.1-flash-fast', 'deepseek-v4-pro']),
+  orcarouter: new Set([
+    'orca/orcacyber-hy4-flash',
+    'orca/orcacyber-qwen4-35b-a3b',
+    'deepseek/deepseek-v4.1-flash-1214',
+  ]),
+}
+const ALLOWED_SUBAGENT_MODEL_IDS = new Set([
+  ...ALLOWED_MODELS_BY_PROVIDER['opencode-go'],
+  ...ALLOWED_MODELS_BY_PROVIDER.orcarouter,
+])
+
+function isAllowedSubagentRoute(provider, model) {
+  if (!model) return true
+  if (model.includes('/') && !provider && ALLOWED_MODELS_BY_PROVIDER['opencode-go'].has(model)) {
+    return true
+  }
+  if (provider && ALLOWED_MODELS_BY_PROVIDER[provider]) {
+    return ALLOWED_MODELS_BY_PROVIDER[provider].has(model)
+  }
+  return ALLOWED_SUBAGENT_MODEL_IDS.has(model)
+}
 
 function agentsTool() {
   return defineTool({
@@ -59,7 +79,7 @@ function routeTool() {
       if (!args.goal) throw new Error('route requires goal')
       const project = projectOf(exec.agent)
       const cwd = exec.agent?.session?.header?.cwd
-      const argv = ['route', '--goal', args.goal]
+      const argv = ['route', '--goal', args.goal, '--live']
       if (cwd) argv.push('--cwd', cwd)
       if (args.target || project?.target) argv.push('--target', args.target || project.target)
       if (args.check) argv.push('--check')
@@ -96,6 +116,11 @@ function delegateTool(ctx) {
       idempotency_key: { type: 'string', description: 'Stable key for the same logical task' },
       parent_id: { type: 'string', description: 'Parent task id for a subtask' },
       reviewer: { type: 'string', description: 'Reviewer agent; defaults to evidence-auditor' },
+      model: {
+        type: 'string',
+        description:
+          'Optional route override (e.g. orcarouter/orca/orcacyber-hy4-flash or opencode-go/deepseek-v4.1-flash)',
+      },
     },
     output: objectOutput,
     async execute(args, exec) {
@@ -119,7 +144,7 @@ function delegateTool(ctx) {
       } else {
         if (!args.goal) throw new Error('farm_delegate requires goal or capability')
         routed = await runFarm(
-          ['route', '--goal', args.goal, '--target', target],
+          ['route', '--goal', args.goal, '--target', target, '--live'],
           exec.signal,
         )
       }
@@ -130,7 +155,13 @@ function delegateTool(ctx) {
       const roster = await runFarm(['agents', 'list'], exec.signal)
       const role = roster.find(item => item.id === agent)
       if (role === undefined) throw new Error(`the router named an unknown agent: ${agent}`)
-      const [provider, model] = splitModel(role.model)
+      const chosenRoute = args.model || routed.recommended_model || role.model
+      const [provider, model] = chosenRoute.includes('/')
+        ? splitModel(chosenRoute)
+        : splitModel(role.model)
+      if (!isAllowedSubagentRoute(provider, model)) {
+        throw new Error(`requested delegation model is not in the farm allowlist: ${provider}/${model}`)
+      }
       const argv = [
         'task',
         'create',
@@ -220,12 +251,13 @@ export function apply(ctx, config = {}) {
   ctx.on?.('tools/pre-execute', async (exec, next) => {
     if (exec.name !== 'subagent') return next()
     const requestedModel = exec.arguments?.model
-    if (requestedModel && requestedModel !== SUBAGENT_MODEL) {
+    const requestedProvider = exec.arguments?.provider
+    if (requestedModel && !isAllowedSubagentRoute(requestedProvider, requestedModel)) {
       return {
         kind: 'deny',
         reason:
-          `Farm subagents run only on ${SUBAGENT_MODEL}. Remove the explicit model override ` +
-          'or use that route; expensive OrcaCyber and third-party models are not delegable.',
+          `Farm subagents must use an authorized OpenCode Go (deepseek-v4.1-flash) or OrcaRouter ` +
+          `abliterated RE route (orca/orcacyber-hy4-flash); ${requestedModel} is not allowed.`,
       }
     }
     if (consumeCrossTargetCall(exec.callId)) return next()

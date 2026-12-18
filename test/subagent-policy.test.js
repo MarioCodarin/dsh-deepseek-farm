@@ -29,24 +29,34 @@ function fakeCtx(llm) {
 
 const enter = async () => ({ kind: 'enter', messages: [] })
 
-test('a session policy is restricted to the 1214 subagent route', async () => {
+test('a session policy authorizes OpenCode Go primary and OrcaRouter abliterated RE routes', async () => {
   const session = fakeSession()
   const { preStep } = fakeCtx({
-    listModels: async (provider) => provider === 'orcarouter'
-      ? [
-        { id: 'deepseek/deepseek-v4.1-flash-1214' },
-        { id: 'deepseek/deepseek-v4.1-flash-1017' },
-        { id: 'orca/orcacyber-flash-1.0' },
-        { id: 'anthropic/claude-opus-5.5' },
-      ]
-      : [],
+    listModels: async (provider) => {
+      if (provider === 'opencode-go') {
+        return [{ id: 'deepseek-v4.1-flash' }, { id: 'deepseek-v4-pro' }]
+      }
+      if (provider === 'orcarouter') {
+        return [
+          { id: 'deepseek/deepseek-v4.1-flash-1214' },
+          { id: 'deepseek/deepseek-v4.1-flash-1017' },
+          { id: 'orca/orcacyber-hy4-flash' },
+          { id: 'orca/orcacyber-zero-1.5' },
+          { id: 'anthropic/claude-opus-5.5' },
+        ]
+      }
+      return []
+    },
   })
   await preStep({ agent: { session } }, enter)
   assert.deepEqual(session.appended, [{
     type: 'subagent/model-selection-policy',
     data: {
       allowedModels: [
+        { provider: 'opencode-go', model: 'deepseek-v4.1-flash' },
+        { provider: 'opencode-go', model: 'deepseek-v4-pro' },
         { provider: 'orcarouter', model: 'deepseek/deepseek-v4.1-flash-1214' },
+        { provider: 'orcarouter', model: 'orca/orcacyber-hy4-flash' },
       ],
     },
   }])
@@ -71,20 +81,22 @@ test('the policy is written once per session object', async () => {
   const session = fakeSession()
   let lookups = 0
   const { preStep } = fakeCtx({
-    listModels: async () => {
+    listModels: async (provider) => {
       lookups += 1
-      return [{ id: 'deepseek/deepseek-v4.1-flash-1214' }]
+      return provider === 'opencode-go'
+        ? [{ id: 'deepseek-v4.1-flash' }]
+        : [{ id: 'orca/orcacyber-hy4-flash' }]
     },
   })
   await preStep({ agent: { session } }, enter)
   await preStep({ agent: { session } }, enter)
-  // OrcaRouter is the sole provider, so one lookup on the first turn; the second turn reuses
-  // the session policy.
-  assert.equal(lookups, 1)
+  // Two policy providers (opencode-go + orcarouter) are queried once on the first turn;
+  // the second turn reuses the session policy.
+  assert.equal(lookups, 2)
   assert.equal(session.appended.length, 1)
 })
 
-test('every delegated model override is pinned to 1214', async () => {
+test('delegated model allowlist permits OpenCode Go and OrcaCyber Hy4 Flash while blocking unapproved routes', async () => {
   let preExecute
   const ctx = {
     on(event, listener) {
@@ -97,18 +109,25 @@ test('every delegated model override is pinned to 1214', async () => {
   meshApply(ctx)
   const allow = async () => ({ kind: 'allow' })
 
-  for (const model of ['orca/orcacyber-zero-1.0', 'orca/orcacyber-flash-1.0', 'deepseek/deepseek-v4.1-flash-1017']) {
+  for (const model of ['orca/orcacyber-zero-1.5', 'orca/orcacyber-zero-1.0', 'orca/orcacyber-flash-1214', 'deepseek/deepseek-v4.1-flash-1017']) {
     const denied = await preExecute(
-      { name: 'subagent', arguments: { agent_preset: 'transport-specialist', model } },
+      { name: 'subagent', arguments: { agent_preset: 'transport-specialist', provider: 'orcarouter', model } },
       allow,
     )
     assert.equal(denied.kind, 'deny', model)
-    assert.match(denied.reason, /1214/)
+    assert.match(denied.reason, /orcacyber-hy4-flash/)
   }
 
   assert.deepEqual(
     await preExecute(
-      { name: 'subagent', arguments: { agent_preset: 'transport-specialist', model: 'deepseek/deepseek-v4.1-flash-1214' } },
+      { name: 'subagent', arguments: { agent_preset: 'protocol-spec', provider: 'opencode-go', model: 'deepseek-v4.1-flash' } },
+      allow,
+    ),
+    { kind: 'allow' },
+  )
+  assert.deepEqual(
+    await preExecute(
+      { name: 'subagent', arguments: { agent_preset: 'native-re', provider: 'orcarouter', model: 'orca/orcacyber-hy4-flash' } },
       allow,
     ),
     { kind: 'allow' },

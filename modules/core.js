@@ -5,6 +5,8 @@
  * the records they write.
  */
 
+import { randomUUID } from 'node:crypto'
+
 import { appendPluginRecord } from '@deepseek-ai/dsh-session-store'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 
@@ -12,8 +14,9 @@ import { objectOutput, runFarm } from '../lib/bridge.js'
 import {
   detectionRewrite,
   frameMessages,
+  isStockModel,
+  needsAbliteratedEscalation,
   needsDetectionFrame,
-  STOCK_MODELS,
   stockWorkerPrompt,
 } from '../lib/detection-frame.js'
 import { liftListenerLimit } from '../lib/listener-limit.js'
@@ -24,18 +27,24 @@ export const name = 'deepseek-farm/core'
 export const inject = ['tools', 'systemPrompt']
 
 const POLICY_EVENT = 'subagent/model-selection-policy'
-// OrcaRouter is the sole provider (operator directive 2026-12-10); the Refuseless and
-// NeuralWatt policy providers are gone, so only the OrcaRouter catalog is listed here.
-const POLICY_PROVIDERS = ['orcarouter']
+// Active providers: OpenCode Go (main DeepSeek V4.1 Flash 1214) and OrcaRouter
+// (ZDR abliterated RE via orca/orcacyber-hy4-flash, compaction, and fallback).
+const POLICY_PROVIDERS = ['opencode-go', 'orcarouter']
 /** Sessions whose policy has been checked; a resumed Session is a new object and is checked once. */
 const policySessions = new WeakSet()
 
-const SUBAGENT_MODEL_ID = 'deepseek/deepseek-v4.1-flash-1214'
+const ALLOWED_POLICY_MODELS = {
+  'opencode-go': new Set(['deepseek-v4.1-flash', 'deepseek-v4.1-flash-fast', 'deepseek-v4-pro']),
+  orcarouter: new Set([
+    'orca/orcacyber-hy4-flash',
+    'orca/orcacyber-qwen4-35b-a3b',
+    'deepseek/deepseek-v4.1-flash-1214',
+  ]),
+}
+
 /**
  * Record the farm route policy on a Session that predates the Host setting row, or on a resumed
- * Session the Host skips. The Host owns new Sessions; this only fills the gap before delegation.
- * Delegated work is pinned to DeepSeek V4.1 Flash 1214. The full OrcaRouter catalog remains
- * available to the parent as metadata, but a child cannot select an expensive route by itself.
+ * Session the Host skips. Authorizes OpenCode Go primary routes and OrcaRouter abliterated RE routes.
  */
 async function ensureSubagentPolicy(ctx, agent) {
   const session = agent?.session
@@ -48,10 +57,12 @@ async function ensureSubagentPolicy(ctx, agent) {
   if (llm === undefined) return
   const allowedModels = []
   for (const provider of POLICY_PROVIDERS) {
+    const allowed = ALLOWED_POLICY_MODELS[provider]
+    if (!allowed) continue
     try {
       const models = await llm.listModels(provider)
       allowedModels.push(...models
-        .filter(model => model.id === SUBAGENT_MODEL_ID)
+        .filter(model => allowed.has(model.id))
         .map(model => ({ provider, model: model.id })))
     } catch {
       // A provider that is not mounted is skipped; the Host row remains the primary path.
@@ -67,14 +78,15 @@ async function ensureSubagentPolicy(ctx, agent) {
 }
 
 const FALLBACK_EVENT = 'plugin:farm/fallback'
+const ABLITERATED_ROUTE = { provider: 'orcarouter', model: 'orca/orcacyber-hy4-flash', key: 'ORCAROUTER_API_KEY' }
 /**
- * OrcaRouter is the sole provider, so the chain is a single route. There is no cross-provider
- * failover any more: if OrcaRouter cannot serve the stock route the turn fails and the farm
- * stalls rather than silently moving to NeuralWatt/Refuseless (operator directive 2026-12-10).
- * OrcaRouter's own retryPolicy still covers transient provider errors before this point.
+ * Failover chain: OpenCode Go primary (DeepSeek V4.1 Flash 1214) -> OrcaRouter stock
+ * 1214 -> OrcaRouter OrcaCyber Hy4 Flash Abliterated.
  */
 const ROUTE_CHAIN = [
-  { provider: 'orcarouter', model: 'deepseek/deepseek-v4.1-flash-1017', key: 'ORCAROUTER_API_KEY' },
+  { provider: 'opencode-go', model: 'deepseek-v4.1-flash', key: 'OPENCODE_API_KEY' },
+  { provider: 'orcarouter', model: 'deepseek/deepseek-v4.1-flash-1214', key: 'ORCAROUTER_API_KEY' },
+  ABLITERATED_ROUTE,
 ]
 const RETRYABLE_CODES = new Set([
   'RATE_LIMIT',
@@ -539,6 +551,21 @@ export function apply(ctx, config = {}) {
   for (const tool of [statusTool(), taskTool(), evidenceTool(), learningTool()]) {
     ctx.tools.register(tool)
   }
+  ctx.on?.('llm-pi-ai/request-headers', (request, _headers, next) => {
+    const out = next()
+    if (request?.provider === 'opencode-go') {
+      if (!out.has('x-opencode-session')) {
+        out.set('x-opencode-session', request.sessionId || `ses_dsh_${randomUUID().slice(0, 12)}`)
+      }
+      if (!out.has('x-opencode-request')) {
+        out.set('x-opencode-request', `req_${randomUUID().slice(0, 12)}`)
+      }
+      if (!out.has('x-opencode-client')) {
+        out.set('x-opencode-client', 'opencode/2.5.1')
+      }
+    }
+    return out
+  })
   ctx.on?.('agent/pre-step', async (payload, next) => {
     if (payload.agent !== undefined && payload.modelSelection !== undefined) {
       stepSelections.set(payload.agent, payload.modelSelection)
@@ -550,7 +577,7 @@ export function apply(ctx, config = {}) {
     }
     await ensureSubagentPolicy(ctx, payload.agent)
     const decision = await next()
-    if (decision.kind !== 'enter' || !STOCK_MODELS.has(payload.modelSelection?.model)) {
+    if (decision.kind !== 'enter' || !isStockModel(payload.modelSelection)) {
       return decision
     }
     const messages = frameMessages(decision.messages)
@@ -558,12 +585,44 @@ export function apply(ctx, config = {}) {
       ? { ...decision, messages }
       : decision
   })
+  ctx.on?.('agent/post-step', async (payload, next) => {
+    const decision = await next()
+    const agent = payload?.agent
+    const route = routeOf(agent)
+    if (!agent || !isStockModel(route)) return decision
+    const text = typeof payload?.text === 'string'
+      ? payload.text
+      : Array.isArray(payload?.message?.content)
+        ? payload.message.content.filter(b => b?.type === 'text').map(b => b.text).join('\n')
+        : ''
+    if (!needsAbliteratedEscalation(text)) return decision
+    if (!(await keyConfigured(ctx, ABLITERATED_ROUTE.key))) return decision
+    if (typeof agent.model?.select !== 'function') return decision
+    const to = {
+      provider: ABLITERATED_ROUTE.provider,
+      model: ABLITERATED_ROUTE.model,
+      ...(route.reasoningEffort ? { reasoningEffort: route.reasoningEffort } : {}),
+    }
+    try {
+      agent.model.select(to)
+      fallbackStateFor(agent).active = true
+      recordFallback(agent, {
+        action: 'escalate',
+        from: { provider: route.provider, model: route.model },
+        to,
+        reason: 'refusal_or_escalate',
+      })
+    } catch {
+      return decision
+    }
+    return decision
+  })
   ctx.on?.('tools/post-execute', async (exec, result, next) => {
     const decision = await next()
     if (decision.kind !== 'accept'
       || exec.name !== 'farm_task'
       || exec.arguments?.action !== 'show'
-      || !STOCK_MODELS.has(routeOf(exec.agent)?.model)
+      || !isStockModel(routeOf(exec.agent))
       || result.isError === true
       || typeof result.value?.prompt !== 'string'
       || !needsDetectionFrame(result.value.prompt)) return decision

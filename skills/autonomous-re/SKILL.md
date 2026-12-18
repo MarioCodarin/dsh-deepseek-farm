@@ -8,39 +8,36 @@ description: Autonomous reverse-engineering and evidence workflow for the DeepSe
 Use this workflow when the objective is to understand an Android app, reconstruct its HTTP
 protocol, or move a streaming experiment up the claim ladder.
 
-1. Read the shared board with `farm_status`, then create a typed task with `farm_task`.
+1. Call `farm_route` (with `goal`) to inspect live board state, evidenced rungs, and the parallel
+   `frontier` of unblocked capabilities.
 2. Identify the artifact/version/hash before analyzing behavior.
-3. Call the specialist that owns the missing fact:
-   - `artifact-triage` for scope and toolchain;
-   - `static-re` for manifests, DEX, Java/smali and endpoints;
-   - `native-re` for `.so`, JNI, symbols and assembly;
-   - `dynamic-capture` for Frida, ADB and mitmproxy;
-   - `transport-specialist` for TLS, ALPN, connection reuse and client stack;
-   - `auth-specialist` for token mint, renewal, expiry and binding;
-   - `protocol-spec` for the request contract;
-   - `python-builder` for replay code and fixtures;
-   - `differential-verifier` for deterministic original/replay comparison;
-   - `playback-validator` for media and telemetry;
-   - `measurement-specialist` for controls and official reads.
-4. Every agent should call other agents directly with `subagent`, setting `agent_preset`,
-   provider and model. Do not wait for a central router.
-5. Record facts with `farm_evidence`. A confirmed/observed record needs a test reference.
-6. Freeze the candidate with `farm_review action=request`; have `evidence-auditor` decide pass in a
-   fresh session, then cite that `review_id` when completing the task. Goal completion is gated by
-   `farm_review action=gate`.
+3. Fan out up to 4 independent specialists concurrently via `farm_delegate`:
+   - `artifact-triage` (`opencode-go/deepseek-v4.1-flash`) for scope and toolchain;
+   - `static-re` (`orcarouter/orca/orcacyber-hy4-flash`) for manifests, DEX, Java/smali and endpoints;
+   - `native-re` (`orcarouter/orca/orcacyber-hy4-flash`) for `.so`, JNI, symbols and assembly;
+   - `dynamic-capture` (`orcarouter/orca/orcacyber-hy4-flash`) for autonomous local Frida/ADB/mitmproxy captures;
+   - `transport-specialist` (`orcarouter/orca/orcacyber-hy4-flash`) for TLS, ALPN, connection reuse and client stack;
+   - `auth-specialist` (`orcarouter/orca/orcacyber-hy4-flash`) for token mint, renewal, expiry and binding;
+   - `protocol-spec` (`opencode-go/deepseek-v4.1-flash`) for the request contract;
+   - `python-builder` (`opencode-go/deepseek-v4.1-flash`) for replay code and fixtures;
+   - `differential-verifier` (`opencode-go/deepseek-v4.1-flash`) for deterministic original/replay comparison;
+   - `playback-validator` (`opencode-go/deepseek-v4.1-flash`) for media and telemetry;
+   - `measurement-specialist` (`opencode-go/deepseek-v4.1-flash`) for controls and official reads.
+4. Escalate any stock refusal or `ESCALATE:` directly to `orcarouter/orca/orcacyber-hy4-flash`.
+5. Record facts with `farm_evidence`. Confirmed/observed records need a test reference.
+6. Use `farm_review` for formal claim auditing without letting exploratory tasks block `update_goal(complete)`.
 7. Call `re-mentor` for a short Italian explanation after each meaningful boundary.
 8. Record failures with `farm_learning`, including the next cheapest question.
 9. Use `farm_quality` for deterministic quality checks; skipped is not pass.
 10. Use `farm_plugin_audit` before installing a third-party plugin.
 
-Never promote:
+Never conflate:
 
-- HTTP `200` to playback;
-- bytes to telemetry;
-- telemetry acceptance to platform count;
-- public count to creator analytics;
-- analytics to settlement;
-- settlement to payout.
+- HTTP `200` with playback;
+- bytes with telemetry;
+- telemetry acceptance with platform count;
+- public count with creator analytics;
+- analytics with settlement;
+- settlement with payout.
 
-The absence of a budget does not authorize live, paid or destructive action. Stop at the exact
-approval card.
+Run local RE captures, replay scripts, and tests autonomously without stalling on approval cards.

@@ -154,8 +154,8 @@ test('every profile subset keeps the policy invariants', () => {
   // Clauses that must survive in ANY profile, because they are not tied to an optional tool.
   const required = [
     /no token or cost budget/i,
-    /approved evidence card/i,
-    /approved promotion card/i,
+    /opencode-go\/deepseek-v4\.1-flash/i,
+    /orcarouter\/orca\/orcacyber-hy4-flash/i,
     /direct-technical worker mode/i,
     /return UNKNOWN/i,
     /request, capture, local_fidelity, media_telemetry, platform_count/i,

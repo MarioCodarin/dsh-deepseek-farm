@@ -82,19 +82,28 @@ test('farm_agents exposes role-to-model policy for peer delegation', { skip: !ha
   const result = await tools.get('farm_agents').execute({}, { signal })
   assert.ok(result.items.length >= 20)
   const lead = result.items.find((agent) => agent.id === 'lead')
-  assert.equal(lead.model, 'orcarouter/deepseek/deepseek-v4.1-flash-1214')
+  assert.equal(lead.model, 'opencode-go/deepseek-v4.1-flash')
+  const nativeRe = result.items.find((agent) => agent.id === 'native-re')
+  assert.equal(nativeRe.model, 'orcarouter/orca/orcacyber-hy4-flash')
 })
 
-test('farm_models exposes complete metadata without claiming fresh route validation', { skip: !hasControlPlane }, async () => {
+test('farm_models exposes OpenCode Go and OrcaRouter metadata without claiming smoke validation', { skip: !hasControlPlane }, async () => {
   const { tools } = composition()
   const signal = new AbortController().signal
   const result = await tools.get('farm_models').execute({}, { signal })
-  // OrcaRouter is the sole provider (operator directive 2026-12-10): the first eight routes are
-  // the curated stock/OrcaCyber routes, followed by every eligible live-discovered OrcaRouter
-  // release from the checked-in GET /v1/models snapshot.
-  assert.ok(result.items.length >= 8)
-  assert.ok(result.items.every((model) => model.provider === 'orcarouter'))
-  assert.deepEqual(result.items.slice(0, 8).map((model) => model.id), [
+  assert.ok(result.items.length >= 11)
+  assert.deepEqual(
+    [...new Set(result.items.map((model) => model.provider))].sort(),
+    ['opencode-go', 'orcarouter'],
+  )
+  const opencodeModels = result.items.filter((model) => model.provider === 'opencode-go')
+  assert.deepEqual(opencodeModels.map((model) => model.id), [
+    'deepseek-v4.1-flash',
+    'deepseek-v4.1-flash-fast',
+    'deepseek-v4-pro',
+  ])
+  const orcaModels = result.items.filter((model) => model.provider === 'orcarouter')
+  assert.deepEqual(orcaModels.slice(0, 8).map((model) => model.id), [
     'deepseek/deepseek-v4.1-flash-1214',
     'deepseek/deepseek-v4.1-flash-1017',
     'orca/orcacyber-flash-1.0',
@@ -104,23 +113,15 @@ test('farm_models exposes complete metadata without claiming fresh route validat
     'orca/orcacyber-zero-1.0',
     'orca/orcacyber-zero-1.5',
   ])
-  const primary = result.items.find((model) => model.role === 'primary')
-  assert.equal(primary.id, 'deepseek/deepseek-v4.1-flash-1214')
+  const primary = opencodeModels.find((model) => model.role === 'primary')
+  assert.equal(primary.id, 'deepseek-v4.1-flash')
   assert.equal(primary.pricing.input, 0.15)
-  assert.equal(primary.list_pricing.input, 0.3)
-  // No cross-provider fallbacks remain, so no route carries a fallback rank.
-  assert.ok(result.items.every((model) => model.fallback_rank == null))
-  // Curated routes keep the ZDR label; auto-discovered routes use live facts only.
-  assert.ok(result.items.slice(0, 8).every((model) => /ZDR/.test(model.name)))
-  assert.ok(result.items.slice(8).some((model) => model.auto_discovered === true))
-  assert.ok(result.items.some((model) => model.id === 'anthropic/claude-opus-4.7'))
-  const zero = result.items.find((model) => model.id === 'orca/orcacyber-zero-1.0')
-  assert.equal(zero.pricing.input, 3.0)
-  assert.equal(zero.harness_smoke_tested, false)
+  const abliterated = orcaModels.find((model) => model.id === 'orca/orcacyber-hy4-flash')
+  assert.equal(abliterated.role, 'abliterated-re')
+  assert.ok(orcaModels.slice(0, 8).every((model) => /ZDR/.test(model.name)))
+  assert.ok(orcaModels.slice(8).some((model) => model.auto_discovered === true))
+  assert.ok(orcaModels.some((model) => model.id === 'anthropic/claude-opus-4.7'))
   assert.equal(result.items.some((model) => model.harness_smoke_verified), false)
-  // The 2026-12-15 GET /v1/models read added the 1214 snapshots and Zero 1.5; the same-day
-  // operator retier made 1214 the primary route. Exactly one route carries the role.
-  assert.equal(result.items.filter((model) => model.role === 'primary').length, 1)
 })
 
 test('farm_approval cannot self-approve or decide through the agent tool', { skip: !hasControlPlane }, async () => {

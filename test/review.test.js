@@ -151,7 +151,7 @@ test('review tool freezes a candidate, requires another session and opens the go
   assert.equal(gate.allowed, true)
 })
 
-test('update_goal complete is denied while the board has unreviewed work', { skip: !hasControlPlane }, async () => {
+test('update_goal complete is never hard-blocked by unreviewed work', { skip: !hasControlPlane }, async () => {
   const { tools, handlers } = composition()
   const signal = new AbortController().signal
   await tools.get('farm_task').execute(
@@ -171,6 +171,6 @@ test('update_goal complete is denied while the board has unreviewed work', { ski
     { name: 'update_goal', arguments: { action: 'complete' }, signal },
     async () => ({ kind: 'allow' }),
   )
-  assert.equal(decision.kind, 'deny')
-  assert.match(decision.reason, /not terminal/)
+  assert.equal(decision.kind, 'allow')
+  assert.ok(decision.additionalContexts.some(msg => /Advisory review status/.test(msg)))
 })

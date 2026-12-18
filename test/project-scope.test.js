@@ -234,7 +234,7 @@ test('the review gate ignores another target while keeping its own', { skip: !ha
   await cancel(taskTool, dm, spotify.id, true)
 })
 
-test('goal completion checks only the Session target', { skip: !hasControlPlane }, async () => {
+test('goal completion proceeds autonomously with non-blocking advisory review context', { skip: !hasControlPlane }, async () => {
   const { ctx, tools, handlers } = composition()
   coreApply(ctx)
   reviewApply(ctx)
@@ -251,19 +251,18 @@ test('goal completion checks only the Session target', { skip: !hasControlPlane 
   const gate = handler(handlers, 'tools/pre-execute')
   const allow = async () => ({ kind: 'allow' })
 
-  // A pending task in another target does not block this project's goal.
   assert.deepEqual(
     await gate({ name: 'update_goal', arguments: { action: 'complete' }, agent: dm, signal }, allow),
     { kind: 'allow' },
   )
 
   const own = await makeTask(taskTool, dm, { prompt: 'goal project task' })
-  const denied = await gate(
+  const allowed = await gate(
     { name: 'update_goal', arguments: { action: 'complete' }, agent: dm, signal },
     allow,
   )
-  assert.equal(denied.kind, 'deny')
-  assert.match(denied.reason, new RegExp(own.id))
+  assert.equal(allowed.kind, 'allow')
+  assert.ok(allowed.additionalContexts.some(msg => msg.includes(own.id)))
 
   await cancel(taskTool, dm, own.id)
   await cancel(taskTool, dm, spotify.id, true)

@@ -1,9 +1,8 @@
 /**
- * Model module: the OrcaRouter catalog (stock primary + ZDR OrcaCyber routes).
+ * Model module: OpenCode Go (primary 1214) + OrcaRouter (ZDR abliterated RE & fallback).
  *
- * OrcaRouter is the sole provider (operator directive 2026-12-10); the NeuralWatt and Refuseless
- * fallbacks are gone. Prices, speeds, quantization and availability are operator-supplied catalog
- * facts. They are exposed for planning only; DSH does not meter custom-model spend.
+ * Prices, speeds, quantization and availability are operator-supplied catalog facts.
+ * They are exposed for planning only; DSH does not meter custom-model spend.
  */
 
 import { defineTool } from '@deepseek-ai/dsh-tools'
@@ -20,10 +19,9 @@ export function apply(ctx, config = {}) {
     defineTool({
       name: 'farm_models',
       description:
-        'List the OrcaRouter catalog (stock primary and the ZDR OrcaCyber routes) with USD per-1M-token ' +
-        'input/output/cached-input prices, context, input modalities, advertised average output ' +
-        'speed, max output, quantization, discounts and availability. These are catalog facts, not ' +
-        'measured DSH performance or spend.',
+        'List the active OpenCode Go primary routes and OrcaRouter ZDR abliterated RE routes ' +
+        'with USD per-1M-token input/output/cached-input prices, context, input modalities, ' +
+        'max output, quantization and availability. These are catalog facts, not measured DSH spend.',
       parameters: {},
       output: objectOutput,
       async execute(_args, exec) {
